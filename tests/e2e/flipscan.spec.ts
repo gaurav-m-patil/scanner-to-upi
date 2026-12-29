@@ -67,14 +67,33 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
     await expect(page.getByRole('heading', { name: 'Sharma Chai' })).toBeVisible();
     await expect(page.getByText('PERSONAL QR')).toBeVisible();
 
-    // Touch target check and Copy UPI ID action
+    // Touch target check and Copy UPI ID action (aria-label preserves full VPA while UI stays compact)
     const copyBtn = page.getByRole('button', { name: /Copy sharma\.chai@okicici/i });
     const box = await copyBtn.boundingBox();
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(48);
     await copyBtn.click();
-    await expect(page.getByRole('button', { name: /Copied UPI ID!/i })).toBeVisible();
+    await expect(copyBtn).toContainText('Copied!');
     const clipboard = await page.evaluate(() => navigator.clipboard.readText());
     expect(clipboard).toBe('sharma.chai@okicici');
+
+    // Lock flash visual nudge fired
+    await expect(page.getByTestId('lock-flash-overlay')).toBeAttached();
+
+    // ZERO duplicate app buttons (each UPI app appears ONCE)
+    for (const shortLabel of ['GPay', 'PhonePe', 'Paytm', 'BHIM', 'CRED', 'Amazon']) {
+      await expect(page.getByRole('button', { name: shortLabel, exact: true })).toHaveCount(1);
+    }
+
+    // Copy+Open toggle reuses the single grid without adding duplicate rows
+    await page.getByRole('button', { name: /Copy\+Open\?/i }).click();
+    await expect(page.getByRole('button', { name: /Copy\+Open ON/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'GPay', exact: true })).toHaveCount(1);
+
+    // Zero scroll on Pixel/iPhone viewport
+    const scroll390 = await page.evaluate(
+      () => document.documentElement.scrollHeight <= window.innerHeight + 1,
+    );
+    expect(scroll390).toBe(true);
 
     // Zero history / zero VPA written to localStorage
     const allStorage = await page.evaluate(() => JSON.stringify(localStorage));
@@ -88,7 +107,7 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
       mimeType: 'image/png',
       buffer: qrBuf,
     });
-    await expect(page.getByText('Possible duplicate scan')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Possible duplicate · scanned/i)).toBeVisible({ timeout: 15_000 });
 
     const recordedCsp = await page.evaluate(
       () => (window as unknown as { __csp: string[] }).__csp,
@@ -116,7 +135,7 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
     });
 
     await expect(page.getByTestId('payee-vpa')).toHaveText('freshmart@ybl', { timeout: 15_000 });
-    await expect(page.getByText('MERCHANT · SIGNED')).toBeVisible();
+    await expect(page.getByText('SIGNED MERCHANT')).toBeVisible();
     await expect(page.getByText('₹249.50')).toBeVisible();
     // Optional amount editor MUST be absent on signed/fixed QRs
     await expect(page.locator('#flipscan-amount')).toHaveCount(0);
@@ -200,9 +219,9 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
     await expect(amtInput).toBeVisible();
     await amtInput.fill('10.555');
     await page.getByRole('button', { name: /Open in UPI App Chooser/i }).click();
-    await expect(page.getByText(/Enter a valid INR amount/i)).toBeVisible();
+    await expect(page.getByText(/Invalid INR amount/i)).toBeVisible();
     await amtInput.fill('75.50');
-    await expect(page.getByText(/Enter a valid INR amount/i)).toHaveCount(0);
+    await expect(page.getByText(/Invalid INR amount/i)).toHaveCount(0);
   });
 
   test('handles blank non-QR image upload gracefully without crashing', async ({ page }) => {
@@ -282,5 +301,80 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
       .count();
     expect(pressedCount).toBe(1);
     await ctx.close();
+  });
+
+  test('fits strictly on a single screen (ZERO scroll) even at compact 360x640 with warnings and fixed amount', async ({
+    browser,
+  }) => {
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 640 } });
+    const page = await ctx.newPage();
+    await page.goto('http://127.0.0.1:4173/scanner-to-upi/');
+
+    const warnQr = await makeQrPng(
+      'upi://pay?pa=sharma.chai@okicici&pn=Sharma%20Chai&mc=5812&am=40.00&cu=INR',
+    );
+    await page.locator('input[aria-label="Import QR image"]').setInputFiles({
+      name: 'warn.png',
+      mimeType: 'image/png',
+      buffer: warnQr,
+    });
+    await expect(page.getByTestId('payee-vpa')).toHaveText('sharma.chai@okicici', {
+      timeout: 15_000,
+    });
+
+    const fits = await page.evaluate(() => ({
+      docOk: document.documentElement.scrollHeight <= window.innerHeight + 1,
+      docWOk: document.documentElement.scrollWidth <= window.innerWidth + 1,
+      docH: document.documentElement.scrollHeight,
+      winH: window.innerHeight,
+    }));
+    expect(fits.docWOk).toBe(true);
+    expect(fits.docOk, `Expected <= ${fits.winH}px, got ${fits.docH}px`).toBe(true);
+
+    // Clicking the compact warning bar opens the notes modal cleanly
+    await page.getByRole('button', { name: /Merchant code present/i }).click();
+    await expect(page.getByRole('heading', { name: /QR Notes/i })).toBeVisible();
+    await page.getByRole('button', { name: /Close warnings/i }).click();
+    await ctx.close();
+  });
+
+  test('scans a tiny QR placed in the extreme top-left corner (anywhere on screen)', async ({
+    page,
+  }) => {
+    await page.goto('./');
+    const tinyQr = await QRCode.toBuffer('upi://pay?pa=corner@ybl&pn=CornerShop&cu=INR', {
+      type: 'png',
+      width: 220,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+    });
+
+    // Composite tiny QR into top-left corner (x=24, y=24) of a 1000x1000 frame inside browser canvas
+    const composedDataUrl = await page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('img load failed'));
+      });
+      const c = document.createElement('canvas');
+      c.width = 1000;
+      c.height = 1000;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#d4d4d8';
+      ctx.fillRect(0, 0, 1000, 1000);
+      ctx.drawImage(img, 24, 24, 220, 220);
+      return c.toDataURL('image/png');
+    }, tinyQr.toString('base64'));
+
+    const cornerPng = Buffer.from(composedDataUrl.replace(/^data:image\/png;base64,/, ''), 'base64');
+    await page.locator('input[aria-label="Import QR image"]').setInputFiles({
+      name: 'corner.png',
+      mimeType: 'image/png',
+      buffer: cornerPng,
+    });
+
+    await expect(page.getByTestId('payee-vpa')).toHaveText('corner@ybl', { timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'CornerShop' })).toBeVisible();
   });
 });

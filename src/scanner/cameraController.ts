@@ -23,10 +23,11 @@ export interface CameraController {
   listDevices(): Promise<MediaDeviceInfo[]>;
 }
 
-const PASS_SEQUENCE: readonly ScanPass[] = ['center', 'full', 'center', 'inverted', 'mirror'];
-const FAST_INTERVAL_MS = 85;
-const IDLE_INTERVAL_MS = 200;
-const IDLE_THRESHOLD_MS = 15_000;
+// Full-screen first: catches QRs anywhere on the screen (corners/edges/tiny standees), then glare/inverted/mirror/zoom passes
+const PASS_SEQUENCE: readonly ScanPass[] = ['full', 'full_hi', 'inverted', 'mirror', 'center'];
+const FAST_INTERVAL_MS = 75;
+const IDLE_INTERVAL_MS = 160;
+const IDLE_THRESHOLD_MS = 20_000;
 
 async function captureFrameSnapshot(video: HTMLVideoElement): Promise<Blob | null> {
   if (typeof document === 'undefined' || video.videoWidth <= 0 || video.videoHeight <= 0) {
@@ -64,6 +65,28 @@ export function createCameraController(
   let passIndex = 0;
   let running = false;
   let lastNoticeAt = 0;
+  let wakeLock: WakeLockSentinel | null = null;
+
+  async function acquireWakeLock() {
+    try {
+      if (typeof navigator !== 'undefined' && 'wakeLock' in navigator && !wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => {
+          wakeLock = null;
+        });
+      }
+    } catch {
+      wakeLock = null;
+    }
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock) {
+      const sentinel = wakeLock;
+      wakeLock = null;
+      void sentinel.release().catch(() => {});
+    }
+  }
 
   function stopLoop() {
     running = false;
@@ -79,6 +102,7 @@ export function createCameraController(
 
   function releaseStream() {
     stopLoop();
+    releaseWakeLock();
     if (videoTrack && trackEndedHandler) {
       videoTrack.removeEventListener('ended', trackEndedHandler);
       trackEndedHandler = null;
@@ -269,8 +293,8 @@ export function createCameraController(
         playBlocked,
       });
 
-      // Warm decoder worker in parallel after live frame starts so inverted/mirror fallback never stalls
       void decoder.warmup();
+      void acquireWakeLock();
 
       scheduleNextTick(myGen);
     },

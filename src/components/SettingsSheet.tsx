@@ -1,4 +1,4 @@
-import { Ban, Check, RotateCcw, ShieldCheck, X } from 'lucide-react';
+import { Ban, Check, RotateCcw, ShieldCheck, Volume2, X } from 'lucide-react';
 import { useEffect } from 'react';
 import { UPI_APPS } from '../lib/upiApps';
 import type { DeviceCapabilities, FlipScanPrefs, UpiAppId } from '../types/flipscan';
@@ -8,6 +8,7 @@ interface SettingsSheetProps {
   caps: DeviceCapabilities;
   devices: MediaDeviceInfo[];
   onChange: (next: FlipScanPrefs) => void;
+  onTestNudge: () => void;
   onReset: () => void;
   onClose: () => void;
 }
@@ -24,6 +25,7 @@ export function SettingsSheet({
   caps,
   devices,
   onChange,
+  onTestNudge,
   onReset,
   onClose,
 }: SettingsSheetProps) {
@@ -168,9 +170,19 @@ export function SettingsSheet({
 
           {/* Eyes-Free Feedback */}
           <section className="flex flex-col gap-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-              Eyes-Free Front-Cam Feedback
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                Eyes-Free Front-Cam Nudge
+              </h3>
+              <button
+                type="button"
+                onClick={onTestNudge}
+                className="flex h-11 items-center gap-1.5 rounded-xl bg-emerald-500/20 px-3 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/40 transition active:scale-95"
+              >
+                <Volume2 className="h-3.5 w-3.5" />
+                Test Nudge
+              </button>
+            </div>
             <div className="flex flex-col divide-y divide-zinc-800 rounded-2xl border border-zinc-800 bg-zinc-900">
               {(
                 [

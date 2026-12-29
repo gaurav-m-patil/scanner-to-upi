@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Copy, Download, ExternalLink, RefreshCw, Share2 } from 'lucide-react';
+import { AlertTriangle, Check, ChevronRight, Copy, Download, ExternalLink, RefreshCw, Share2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildAppHandoffUrl,
@@ -22,7 +22,6 @@ import type {
   ScanPass,
   UpiAppId,
 } from '../types/flipscan';
-import { RecoveryPrompt } from './RecoveryPrompt';
 
 interface PayeeSheetProps {
   parsed: ParsedUpiPay;
@@ -59,10 +58,19 @@ export function PayeeSheet({
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const [preparedQrPng, setPreparedQrPng] = useState<Blob | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [warningsOpen, setWarningsOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
+  // When returning from a blocked/failed app intent, the single app grid switches to Copy & Open mode
+  // instead of rendering duplicate "Copy & GPay" buttons!
+  const [copyAndOpenMode, setCopyAndOpenMode] = useState(false);
+
+  useEffect(() => {
+    if (returnRecovery) setCopyAndOpenMode(true);
+  }, [returnRecovery]);
+
   // Pre-render clean quiet-zone PNG (with mirror/invert fix) on mount so iOS Safari
-  // keeps transient user activation when the user taps Share QR synchronously.
+  // keeps transient user activation when Share QR is tapped synchronously.
   useEffect(() => {
     let active = true;
     setPreparedQrPng(null);
@@ -81,14 +89,17 @@ export function PayeeSheet({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onScanNext();
+      if (e.key === 'Escape') {
+        if (warningsOpen) setWarningsOpen(false);
+        else onScanNext();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
-  }, [onScanNext]);
+  }, [onScanNext, warningsOpen]);
 
   const cooldownSecondsAgo = useMemo(() => {
     if (cooldownHitAt === null) return null;
@@ -117,7 +128,7 @@ export function PayeeSheet({
     }
     const edited = buildEditedAmountUri(parsed, customAmount);
     if (!edited) {
-      setAmountError('Enter a valid INR amount (e.g. 40 or 125.50, max ₹1,00,000).');
+      setAmountError('Invalid INR amount (max ₹1,00,000)');
       return null;
     }
     setAmountError(null);
@@ -129,14 +140,13 @@ export function PayeeSheet({
     if (!uri) return;
     const handoffUrl = buildAppHandoffUrl(uri, appId, caps.platform);
     if (!handoffUrl) {
-      setHandoffError('Direct launch is unavailable for this QR on this device. Use Copy UPI ID below.');
+      setHandoffError('Direct launch unavailable — tap Copy ID below.');
       return;
     }
-    const ok = launchPaymentUri(handoffUrl);
-    if (ok) {
+    if (launchPaymentUri(handoffUrl)) {
       onAppLaunched('intent', appId);
     } else {
-      setHandoffError('Could not launch app link. Use Copy UPI ID or Share QR below.');
+      setHandoffError('Could not launch app — tap Copy ID below.');
     }
   }
 
@@ -154,16 +164,13 @@ export function PayeeSheet({
       onAppLaunched('copy', null);
     } else {
       setCopyFailed(true);
-      setHandoffError('Auto-copy blocked by browser. Long-press the UPI ID above to copy manually.');
+      setHandoffError('Auto-copy blocked — long-press UPI ID above.');
     }
   }
 
   async function handleCopyAndOpen(appId: UpiAppId) {
     setHandoffError(null);
     const homeUrl = buildAppHomeUrl(appId, caps.platform);
-
-    // On iOS Safari, avoid awaiting async Clipboard API before launching a custom scheme
-    // so transient user activation is preserved.
     if (caps.platform === 'ios') {
       const syncOk = copyVpaSyncFallback(parsed.vpa);
       if (syncOk) {
@@ -172,15 +179,14 @@ export function PayeeSheet({
         onAppLaunched('copy', appId);
       } else {
         setCopyFailed(true);
-        setHandoffError('Copy failed — long-press the UPI ID above to copy manually before opening the app.');
+        setHandoffError('Copy failed — long-press UPI ID above.');
       }
       return;
     }
-
     const ok = await copyVpaToClipboard(parsed.vpa);
     if (!ok) {
       setCopyFailed(true);
-      setHandoffError('Copy failed — long-press the UPI ID above to copy manually before opening the app.');
+      setHandoffError('Copy failed — long-press UPI ID above.');
       return;
     }
     flashCopied();
@@ -188,24 +194,31 @@ export function PayeeSheet({
     onAppLaunched('copy', appId);
   }
 
-  async function handleShareOrSave(forceDownload: boolean) {
-    if (!snapshot) {
-      setShareStatus('No camera frame available — use Copy UPI ID instead.');
-      return;
+  function handleSpecificAppTap(appId: UpiAppId) {
+    if (copyAndOpenMode) {
+      void handleCopyAndOpen(appId);
+    } else {
+      handleLaunchApp(appId);
     }
+  }
+
+  async function handleShareOrSave(forceDownload: boolean) {
+    if (!snapshot) return;
     setShareStatus(null);
-    const png = preparedQrPng ?? (await (async () => {
-      setExporting(true);
-      try {
-        return await exportQrPng(snapshot, bbox, matchedPass);
-      } finally {
-        setExporting(false);
-      }
-    })());
+    const png =
+      preparedQrPng ??
+      (await (async () => {
+        setExporting(true);
+        try {
+          return await exportQrPng(snapshot, bbox, matchedPass);
+        } finally {
+          setExporting(false);
+        }
+      })());
 
     if (forceDownload) {
       downloadBlob(png, 'flipscan-upi-qr.png');
-      setShareStatus('QR image saved — open your UPI app → Scan from Gallery.');
+      setShareStatus('Saved — scan from Gallery (≤₹2,000)');
       onAppLaunched('share_qr', null);
       return;
     }
@@ -213,21 +226,21 @@ export function PayeeSheet({
     try {
       const res = await shareOrDownloadQr(png, 'flipscan-upi-qr.png');
       if (res === 'shared') {
-        setShareStatus('Shared QR image to selected app.');
+        setShareStatus('QR shared');
         onAppLaunched('share_qr', null);
       } else if (res === 'downloaded') {
-        setShareStatus('QR image saved — open your UPI app → Scan from Gallery.');
+        setShareStatus('Saved — scan from Gallery (≤₹2,000)');
         onAppLaunched('share_qr', null);
       }
     } catch {
-      setShareStatus('Could not share QR image. Use Copy UPI ID instead.');
+      setShareStatus('Share failed — use Copy ID');
     }
   }
 
   const badgeText = parsed.isSigned
-    ? 'MERCHANT · SIGNED'
+    ? 'SIGNED MERCHANT'
     : parsed.isMerchant
-      ? 'MERCHANT · UNSIGNED'
+      ? 'UNSIGNED MERCHANT'
       : 'PERSONAL QR';
 
   const badgeStyle = parsed.isSigned
@@ -249,15 +262,15 @@ export function PayeeSheet({
       role="dialog"
       aria-modal="true"
       aria-label="Verified UPI payment details"
-      className="flex h-dvh w-full flex-col bg-zinc-950 text-zinc-50"
+      className="flex h-dvh w-full flex-col overflow-hidden bg-zinc-950 text-zinc-50"
     >
       <div className="sr-only" aria-live="polite">
         {copied ? `Copied ${parsed.vpa}` : shareStatus ?? ''}
       </div>
 
-      {/* Header */}
-      <header className="safe-top flex items-center justify-between border-b border-zinc-800 px-4 pb-3">
-        <div className="flex items-center gap-2">
+      {/* Slim Header */}
+      <header className="safe-top flex shrink-0 items-center justify-between border-b border-zinc-800/90 px-4 pb-2.5">
+        <div className="flex items-center gap-1.5">
           <span
             className={`inline-flex h-6 items-center rounded-full px-2.5 text-[11px] font-bold tracking-wide ${
               parsed.status === 'safe'
@@ -265,7 +278,7 @@ export function PayeeSheet({
                 : 'bg-amber-500/20 text-amber-300'
             }`}
           >
-            {parsed.status === 'safe' ? '✓ QR LOCKED' : '⚠ REVIEW WARNINGS'}
+            {parsed.status === 'safe' ? '✓ QR LOCKED' : '⚠ CHECK'}
           </span>
           {parsed.kind === 'bharat_qr' && (
             <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-200">
@@ -277,124 +290,142 @@ export function PayeeSheet({
         <button
           type="button"
           onClick={onScanNext}
-          className="flex h-12 items-center gap-1.5 rounded-full bg-zinc-900 px-4 text-xs font-semibold text-zinc-100 ring-1 ring-zinc-700 transition active:scale-95 hover:bg-zinc-800"
+          className="flex h-11 items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 text-xs font-semibold text-zinc-100 ring-1 ring-zinc-700 transition active:scale-95 hover:bg-zinc-800"
         >
-          <RefreshCw className="h-4 w-4" />
+          <RefreshCw className="h-3.5 w-3.5" />
           Scan Next
         </button>
       </header>
 
-      {/* Scrollable body */}
-      <main className="flex-1 overflow-y-auto px-4 py-4">
-        <div className="mx-auto flex max-w-md flex-col gap-4">
-          {cooldownSecondsAgo !== null && (
+      {/* Single-Screen Zero-Scroll Body */}
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-between gap-2 overflow-hidden px-4 py-2.5">
+        {/* Top cluster: Slim alert strip + Payee Card */}
+        <div className="flex flex-col gap-2">
+          {cooldownSecondsAgo !== null ? (
             <div
               role="alert"
-              className="flex items-start justify-between gap-3 rounded-2xl border border-amber-400/50 bg-amber-500/15 p-3.5 text-amber-100"
+              className="flex h-10 shrink-0 items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 text-xs text-amber-100"
             >
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
-                <div className="text-xs leading-relaxed">
-                  <p className="font-bold">Possible duplicate scan</p>
-                  <p className="text-amber-200/90">
-                    You scanned this same UPI ID {cooldownSecondsAgo}s ago. Make sure you are not paying twice.
-                  </p>
-                </div>
-              </div>
+              <span className="flex min-w-0 items-center gap-1.5 truncate font-semibold">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+                Possible duplicate · scanned {cooldownSecondsAgo}s ago
+              </span>
               <button
                 type="button"
                 onClick={onDismissCooldown}
-                className="min-h-[44px] min-w-[44px] rounded-xl px-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
+                className="min-h-[36px] shrink-0 rounded-lg px-2 text-xs font-bold text-amber-200 hover:bg-amber-500/20"
               >
                 OK
               </button>
             </div>
-          )}
+          ) : returnRecovery ? (
+            <div
+              role="status"
+              className="flex h-10 shrink-0 items-center justify-between gap-2 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-[11px] font-semibold text-sky-100"
+            >
+              <span className="truncate">Blocked? Apps below now Copy &amp; Open</span>
+              {parsed.warnings.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setWarningsOpen(true)}
+                  className="shrink-0 text-amber-200 underline"
+                >
+                  {parsed.warnings.length} note{parsed.warnings.length > 1 ? 's' : ''}
+                </button>
+              )}
+            </div>
+          ) : parsed.warnings.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setWarningsOpen(true)}
+              className="flex h-10 shrink-0 items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 text-left text-xs text-amber-100 transition active:scale-[0.99]"
+            >
+              <span className="flex min-w-0 items-center gap-1.5 truncate">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+                <span className="truncate font-medium">
+                  {parsed.warnings[0]?.message}
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-0.5 text-[11px] font-bold text-amber-200">
+                {parsed.warnings.length > 1 ? `+${parsed.warnings.length - 1}` : 'Info'}
+                <ChevronRight className="h-3.5 w-3.5" />
+              </span>
+            </button>
+          ) : null}
 
-          {returnRecovery && (
-            <RecoveryPrompt
-              vpa={parsed.vpa}
-              copied={copied}
-              exporting={exporting}
-              hasSnapshot={Boolean(snapshot)}
-              onCopy={() => void handleCopyVpa()}
-              onShareQr={() => void handleShareOrSave(false)}
-              onSaveQr={() => void handleShareOrSave(true)}
-            />
-          )}
-
-          {/* Payee Verification Card */}
-          <section className="rounded-3xl border border-zinc-800 bg-zinc-900 p-4">
-            <div className="flex items-start justify-between gap-3">
+          {/* Compact Payee Card */}
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
+            <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
-                <h1 className="truncate text-xl font-bold tracking-tight text-white">
+                <h1 className="truncate text-lg font-extrabold leading-tight tracking-tight text-white">
                   {parsed.payeeName ?? 'Unnamed Payee'}
                 </h1>
-                <span
-                  className={`mt-1.5 inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-bold tracking-wider ${badgeStyle}`}
-                >
-                  {badgeText}
-                </span>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-wider ${badgeStyle}`}
+                  >
+                    {badgeText}
+                  </span>
+                  <span className="text-[10px] text-zinc-400">Verify name in UPI app</span>
+                </div>
               </div>
               {parsed.pspHandle && (
-                <span className="shrink-0 rounded-xl bg-zinc-950 px-2.5 py-1 font-mono text-xs font-semibold text-emerald-300 ring-1 ring-zinc-700">
+                <span className="shrink-0 rounded-lg bg-zinc-950 px-2 py-1 font-mono text-[11px] font-semibold text-emerald-300 ring-1 ring-zinc-700">
                   {parsed.pspHandle}
                 </span>
               )}
             </div>
 
-            <div className="mt-3 rounded-2xl bg-zinc-950 px-3.5 py-3 ring-1 ring-zinc-800">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                UPI ID (VPA)
-              </p>
-              <p
-                data-testid="payee-vpa"
-                className="mt-0.5 select-all break-all font-mono text-base font-bold tracking-tight text-white"
-              >
-                {parsed.vpa}
-              </p>
+            <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
+              <div className="min-w-0 flex-1">
+                <p className="text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
+                  UPI ID
+                </p>
+                <p
+                  data-testid="payee-vpa"
+                  className="select-all truncate font-mono text-[15px] font-bold text-white"
+                >
+                  {parsed.vpa}
+                </p>
+              </div>
             </div>
 
-            <div className="mt-3">
+            <div className="mt-2">
               {parsed.amount !== null ? (
-                <div className="flex items-center justify-between rounded-2xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-3">
-                  <span className="text-xs font-semibold text-amber-200">Fixed amount in QR</span>
-                  <span className="tabular-nums text-2xl font-extrabold text-amber-100">
+                <div className="flex items-center justify-between rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2">
+                  <span className="text-[11px] font-semibold text-amber-200">Fixed amount</span>
+                  <span className="tabular-nums text-xl font-extrabold text-amber-100">
                     {parsed.currency === 'INR' ? '₹' : `${parsed.currency} `}
                     {parsed.amount}
                   </span>
                 </div>
               ) : parsed.canEditAmount ? (
-                <div className="rounded-2xl bg-zinc-950 px-3.5 py-2.5 ring-1 ring-zinc-800">
-                  <label
-                    htmlFor="flipscan-amount"
-                    className="block text-[10px] font-semibold uppercase tracking-wider text-zinc-400"
-                  >
-                    Optional Amount (₹) — or enter in your UPI app
-                  </label>
-                  <div className="mt-1 flex items-center gap-2">
-                    <span className="text-lg font-bold text-zinc-400">₹</span>
+                <div className="rounded-xl bg-zinc-950 px-3 py-1.5 ring-1 ring-zinc-800">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="flipscan-amount" className="text-xs font-semibold text-zinc-400">
+                      ₹
+                    </label>
                     <input
                       id="flipscan-amount"
                       type="text"
                       inputMode="decimal"
-                      placeholder="0.00"
+                      placeholder="Optional amount (or set in app)"
                       value={customAmount}
                       onChange={(e) => {
                         setCustomAmount(e.target.value);
                         if (amountError) setAmountError(null);
                       }}
-                      className="tabular-nums h-11 w-full bg-transparent text-xl font-bold text-white placeholder:text-zinc-600 focus:outline-none"
+                      className="tabular-nums h-9 w-full bg-transparent text-sm font-bold text-white placeholder:font-normal placeholder:text-zinc-500 focus:outline-none"
                     />
                   </div>
                   {amountError && (
-                    <p role="alert" className="mt-1 text-xs text-rose-300">
+                    <p role="alert" className="mt-0.5 text-[11px] text-rose-300">
                       {amountError}
                     </p>
                   )}
                   {showCustomHighWarning && !amountError && (
-                    <p className="mt-1 text-xs text-amber-300">
-                      High amount (₹{numericCustomAmount.toLocaleString('en-IN')}) — double-check before launching.
+                    <p className="mt-0.5 text-[11px] text-amber-300">
+                      High amount (₹{numericCustomAmount.toLocaleString('en-IN')}) — double-check.
                     </p>
                   )}
                 </div>
@@ -402,28 +433,160 @@ export function PayeeSheet({
             </div>
 
             {parsed.note && (
-              <p className="mt-2.5 text-xs text-zinc-300">
+              <p className="mt-1.5 truncate text-[11px] text-zinc-300">
                 <span className="text-zinc-500">Note: </span>
                 {parsed.note}
               </p>
             )}
-
-            <p className="mt-3 text-[11px] leading-snug text-zinc-400">
-              QR structure valid — always verify the recipient&apos;s bank name inside your UPI app before entering your PIN.
-            </p>
           </section>
 
-          {handoffError && (
+          {(handoffError || shareStatus) && (
             <div
               role="alert"
-              className="rounded-2xl border border-rose-400/40 bg-rose-500/10 p-3 text-xs text-rose-200"
+              className={`rounded-xl px-3 py-1.5 text-center text-[11px] font-semibold ${
+                handoffError
+                  ? 'bg-rose-500/15 text-rose-200 ring-1 ring-rose-400/40'
+                  : 'bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-400/40'
+              }`}
             >
-              {handoffError}
+              {handoffError ?? shareStatus}
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Action Cluster — ZERO duplicate buttons, ZERO scroll */}
+        <div className="flex shrink-0 flex-col gap-2">
+          {/* Primary Hero CTA (Android OS native chooser only — iOS has no chooser) */}
+          {chooserApp && (
+            <button
+              type="button"
+              onClick={() => handleLaunchApp('chooser')}
+              className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 text-base font-bold text-zinc-950 transition active:scale-[0.98] hover:bg-emerald-400"
+            >
+              <ExternalLink className="h-5 w-5" />
+              Open in UPI App Chooser
+            </button>
+          )}
+
+          {/* Single App Grid — never duplicated! Switches cleanly between Direct Launch vs Copy & Open */}
+          {specificApps.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between px-0.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                  {chooserApp
+                    ? copyAndOpenMode
+                      ? 'Copy ID & open app directly'
+                      : 'Or pick app directly'
+                    : copyAndOpenMode
+                      ? 'Copy ID & open app'
+                      : 'Open in UPI app'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCopyAndOpenMode((v) => !v)}
+                  aria-pressed={copyAndOpenMode}
+                  className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+                    copyAndOpenMode
+                      ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/40'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {copyAndOpenMode ? 'Copy+Open ON' : 'Copy+Open?'}
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {specificApps.map((app) => (
+                  <button
+                    key={app.id}
+                    type="button"
+                    onClick={() => handleSpecificAppTap(app.id)}
+                    className={`flex h-12 items-center justify-center gap-1 rounded-xl px-2 text-xs font-bold transition active:scale-95 ${app.accentClass}`}
+                  >
+                    {copyAndOpenMode && <Copy className="h-3 w-3 opacity-80" />}
+                    {app.shortLabel}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
-          {parsed.warnings.length > 0 && (
-            <section className="flex flex-col gap-2">
+          {/* Single Utility Row: Copy UPI ID + Share QR + Save PNG */}
+          <div className={`grid gap-1.5 ${snapshot ? 'grid-cols-3' : 'grid-cols-1'}`}>
+            <button
+              type="button"
+              onClick={() => void handleCopyVpa()}
+              aria-label={`Copy ${parsed.vpa}`}
+              className={`flex h-12 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold transition active:scale-95 ${
+                copied
+                  ? 'bg-emerald-500 text-zinc-950'
+                  : copyFailed
+                    ? 'bg-rose-500/20 text-rose-200 ring-1 ring-rose-400/50'
+                    : 'bg-zinc-100 text-zinc-950 hover:bg-white'
+              }`}
+            >
+              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              {copied ? 'Copied!' : 'Copy ID'}
+            </button>
+
+            {snapshot && (
+              <>
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => void handleShareOrSave(false)}
+                  className="flex h-12 items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-2 text-xs font-semibold text-zinc-100 transition active:scale-95 hover:bg-zinc-800 disabled:opacity-60"
+                >
+                  <Share2 className="h-4 w-4 text-emerald-400" />
+                  Share QR
+                </button>
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => void handleShareOrSave(true)}
+                  className="flex h-12 items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-2 text-xs font-semibold text-zinc-100 transition active:scale-95 hover:bg-zinc-800 disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4 text-sky-300" />
+                  Save PNG
+                </button>
+              </>
+            )}
+          </div>
+
+          <p className="safe-bottom text-center text-[10px] leading-none text-zinc-500">
+            {caps.platform === 'desktop'
+              ? 'App links require a phone · Copy ID works everywhere'
+              : snapshot
+                ? 'On-device · Zero history · Gallery QR limit ₹2,000'
+                : 'On-device · Zero history · Always verify name in app'}
+          </p>
+        </div>
+      </main>
+
+      {/* Expandable Warnings Modal (preserves zero-scroll on main PayeeSheet!) */}
+      {warningsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="QR security notes"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-zinc-950/80 p-4 backdrop-blur-sm"
+          onClick={() => setWarningsOpen(false)}
+        >
+          <div
+            className="flex w-full max-w-md flex-col gap-3 rounded-3xl border border-zinc-700 bg-zinc-900 p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">QR Notes &amp; Warnings</h2>
+              <button
+                type="button"
+                aria-label="Close warnings"
+                onClick={() => setWarningsOpen(false)}
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-zinc-800 text-zinc-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex max-h-[55dvh] flex-col gap-2 overflow-y-auto">
               {parsed.warnings.map((w, idx) => (
                 <div
                   key={`${w.code}-${idx}`}
@@ -441,120 +604,10 @@ export function PayeeSheet({
                   <span>{w.message}</span>
                 </div>
               ))}
-            </section>
-          )}
-
-          {/* Tier 1: Open in UPI Apps */}
-          <section className="flex flex-col gap-2.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-              1 · Open in UPI Apps
-            </p>
-
-            {chooserApp && (
-              <button
-                type="button"
-                onClick={() => handleLaunchApp('chooser')}
-                className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 text-base font-bold text-zinc-950 transition active:scale-[0.98] hover:bg-emerald-400"
-              >
-                <ExternalLink className="h-5 w-5" />
-                Open in UPI App Chooser
-              </button>
-            )}
-
-            <div className="grid grid-cols-3 gap-2">
-              {specificApps.map((app) => (
-                <button
-                  key={app.id}
-                  type="button"
-                  onClick={() => handleLaunchApp(app.id)}
-                  className={`flex h-13 items-center justify-center rounded-2xl px-2 text-xs font-bold transition active:scale-95 ${app.accentClass}`}
-                >
-                  {app.shortLabel}
-                </button>
-              ))}
             </div>
-
-            {caps.platform === 'ios' && (
-              <p className="text-[11px] text-zinc-400">
-                On iPhone, tap an app you have installed. If it fails or gets blocked, use Copy UPI ID or Share QR below.
-              </p>
-            )}
-            {caps.platform === 'desktop' && (
-              <p className="text-[11px] text-zinc-400">
-                App launch links require a phone with UPI apps installed. Copy the UPI ID below on desktop.
-              </p>
-            )}
-          </section>
-
-          {/* Tier 2: Copy UPI ID */}
-          <section className="flex flex-col gap-2.5 border-t border-zinc-800/80 pt-3.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-              2 · Copy UPI ID (Always Works)
-            </p>
-            <button
-              type="button"
-              onClick={() => void handleCopyVpa()}
-              className={`flex h-14 w-full items-center justify-center gap-2 rounded-2xl px-4 text-sm font-bold transition active:scale-[0.98] ${
-                copied
-                  ? 'bg-emerald-500 text-zinc-950'
-                  : copyFailed
-                    ? 'bg-rose-500/20 text-rose-200 ring-1 ring-rose-400/50'
-                    : 'bg-zinc-100 text-zinc-950 hover:bg-white'
-              }`}
-            >
-              {copied ? <Check className="h-5 w-5" /> : <Copy className="h-5 w-5" />}
-              {copied ? 'Copied UPI ID!' : copyFailed ? 'Copy Blocked — Retry' : `Copy ${parsed.vpa}`}
-            </button>
-
-            <div className="flex flex-wrap gap-2">
-              {specificApps.slice(0, 4).map((app) => (
-                <button
-                  key={`copy-${app.id}`}
-                  type="button"
-                  onClick={() => void handleCopyAndOpen(app.id)}
-                  className="flex h-12 items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-[11px] font-semibold text-zinc-200 transition active:scale-95 hover:bg-zinc-800"
-                >
-                  <Copy className="h-3.5 w-3.5 text-zinc-400" />
-                  Copy &amp; {app.shortLabel}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {/* Tier 3: Share / Save QR Image */}
-          {snapshot && (
-            <section className="flex flex-col gap-2 border-t border-zinc-800/80 pt-3.5">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                3 · Share / Save QR Image (Gallery Fallback)
-              </p>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  disabled={exporting}
-                  onClick={() => void handleShareOrSave(false)}
-                  className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-zinc-700 bg-zinc-900 px-3 text-xs font-semibold text-zinc-100 transition active:scale-95 hover:bg-zinc-800 disabled:opacity-60"
-                >
-                  <Share2 className="h-4 w-4 text-emerald-400" />
-                  {exporting ? 'Preparing…' : 'Share QR'}
-                </button>
-                <button
-                  type="button"
-                  disabled={exporting}
-                  onClick={() => void handleShareOrSave(true)}
-                  className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-zinc-700 bg-zinc-900 px-3 text-xs font-semibold text-zinc-100 transition active:scale-95 hover:bg-zinc-800 disabled:opacity-60"
-                >
-                  <Download className="h-4 w-4 text-sky-300" />
-                  Save QR PNG
-                </button>
-              </div>
-              <p className="text-[11px] text-zinc-400">
-                Use &ldquo;Scan from Gallery&rdquo; inside your UPI app. Note: NPCI limits gallery QR payments to ₹2,000 for unverified/P2P scans.
-              </p>
-              {shareStatus && <p className="text-xs font-medium text-emerald-300">{shareStatus}</p>}
-            </section>
-          )}
+          </div>
         </div>
-      </main>
+      )}
     </div>
   );
 }

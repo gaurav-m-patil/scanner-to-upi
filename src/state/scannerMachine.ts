@@ -18,6 +18,7 @@ export const initialScannerState: ScannerState = {
   torchOn: false,
   fillLightOn: false,
   playBlocked: false,
+  lockFlashTone: null,
   lastHandoffMethod: null,
   lastAppId: null,
 };
@@ -36,6 +37,7 @@ function clearLockedPayload(state: ScannerState): Partial<ScannerState> {
     returnRecovery: false,
     mandateAcknowledged: false,
     playBlocked: false,
+    lockFlashTone: null,
     lastHandoffMethod: null,
     lastAppId: null,
     torchOn: state.torchOn,
@@ -154,6 +156,7 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
           cooldownHitAt: null,
           returnRecovery: false,
           mandateAcknowledged: false,
+          lockFlashTone: 'warn',
           torchOn: false,
         };
       }
@@ -176,6 +179,7 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
           cooldownHitAt: null,
           returnRecovery: false,
           mandateAcknowledged: false,
+          lockFlashTone: 'blocked',
           torchOn: false,
         };
       }
@@ -193,6 +197,7 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
           cooldownHitAt: null,
           returnRecovery: false,
           mandateAcknowledged: false,
+          lockFlashTone: 'warn',
           torchOn: false,
         };
       }
@@ -209,6 +214,7 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
         cooldownHitAt: event.cooldownHitAt,
         returnRecovery: false,
         mandateAcknowledged: false,
+        lockFlashTone: chosen.parsed.status === 'safe' && event.cooldownHitAt === null ? 'safe' : 'warn',
         torchOn: false,
       };
     }

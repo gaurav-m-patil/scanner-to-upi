@@ -16,6 +16,7 @@ interface DecodeRequest {
   height: number;
   tryInvert: boolean;
   tryHarder: boolean;
+  binarizer?: 'LocalAverage' | 'GlobalHistogram';
 }
 
 type WorkerRequest = WarmupRequest | DecodeRequest;
@@ -32,7 +33,6 @@ let moduleReady: Promise<void> | null = null;
 function ensureModule(): Promise<void> {
   if (!moduleReady) {
     moduleReady = (async () => {
-      // Ensure wasmUrl resolves cleanly under Vite BASE_URL (GitHub Pages subpath)
       const resolvedWasmUrl = new URL(wasmUrl, self.location.href).href;
       prepareZXingModule({
         overrides: {
@@ -42,7 +42,6 @@ function ensureModule(): Promise<void> {
           },
         },
       });
-      // Warm WASM compilation with a tiny 1x1 blank buffer
       const tiny = new ImageData(new Uint8ClampedArray(4), 1, 1);
       await readBarcodes(tiny, { formats: ['QRCode'], maxNumberOfSymbols: 1 });
     })().catch((err) => {
@@ -70,8 +69,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       tryDownscale: true,
       tryInvert: msg.tryInvert,
       tryHarder: msg.tryHarder,
-      maxNumberOfSymbols: 6,
-      binarizer: 'LocalAverage',
+      downscaleThreshold: 400,
+      downscaleFactor: 2,
+      maxNumberOfSymbols: 8,
+      binarizer: msg.binarizer ?? 'LocalAverage',
       textMode: 'Plain',
     });
 

@@ -29,6 +29,7 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [camRestartSeq, setCamRestartSeq] = useState(0);
+  const [flashKey, setFlashKey] = useState(0);
 
   const caps = useMemo(() => detectCapabilities(), []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -105,9 +106,13 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
 
       const fb = feedbackRef.current;
       if (fb && items.length > 0) {
-        if (prefsRef.current.audioCue) fb.playTone(tone);
-        if (prefsRef.current.hapticCue) fb.triggerHaptic(tone);
-        if (prefsRef.current.ttsReadout) fb.speakPayee(speechMsg);
+        fb.triggerLockNudge(tone, {
+          audio: prefsRef.current.audioCue,
+          haptic: prefsRef.current.hapticCue,
+          tts: prefsRef.current.ttsReadout,
+          speech: speechMsg,
+        });
+        setFlashKey((k) => k + 1);
       }
 
       dispatch({
@@ -370,6 +375,22 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
         <SwUpdateToast onUpdate={onApplySwUpdate} onDismiss={onDismissSwUpdate} />
       )}
 
+      {/* Full-screen visual confirmation pulse visible even in peripheral vision when screen faces QR */}
+      {flashKey > 0 && state.lockFlashTone && (
+        <div
+          key={flashKey}
+          aria-hidden="true"
+          data-testid="lock-flash-overlay"
+          className={`lock-flash pointer-events-none fixed inset-0 z-50 border-[14px] ${
+            state.lockFlashTone === 'safe'
+              ? 'border-emerald-400 bg-emerald-400/20'
+              : state.lockFlashTone === 'warn'
+                ? 'border-amber-400 bg-amber-400/20'
+                : 'border-rose-500 bg-rose-500/25'
+          }`}
+        />
+      )}
+
       {(state.status === 'BOOTING' ||
         state.status === 'REQUESTING_CAM' ||
         state.status === 'SCANNING' ||
@@ -462,6 +483,15 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
           caps={caps}
           devices={devices}
           onChange={handlePrefsChange}
+          onTestNudge={() => {
+            feedbackRef.current?.unlockAudio();
+            feedbackRef.current?.triggerLockNudge('safe', {
+              audio: prefsRef.current.audioCue,
+              haptic: prefsRef.current.hapticCue,
+              tts: prefsRef.current.ttsReadout,
+              speech: 'FlipScan nudge ready',
+            });
+          }}
           onReset={handleResetSettings}
           onClose={handleCloseSettings}
         />

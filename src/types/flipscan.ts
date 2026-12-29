@@ -97,7 +97,7 @@ export interface DetectedQr {
   pass?: ScanPass;
 }
 
-export type ScanPass = 'center' | 'full' | 'inverted' | 'mirror';
+export type ScanPass = 'center' | 'full' | 'full_hi' | 'inverted' | 'mirror';
 
 export type CameraErrorCode =
   | 'permission_denied'
@@ -180,6 +180,7 @@ export interface ScannerState {
   torchOn: boolean;
   fillLightOn: boolean;
   playBlocked: boolean;
+  lockFlashTone: 'safe' | 'warn' | 'blocked' | null;
   lastHandoffMethod: 'intent' | 'copy' | 'share_qr' | null;
   lastAppId: UpiAppId | null;
 }

@@ -46,7 +46,6 @@ export function Viewfinder({
 
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-zinc-950">
-      {/* Live Video Surface */}
       <video
         ref={videoRef}
         muted
@@ -67,7 +66,6 @@ export function Viewfinder({
         />
       )}
 
-      {/* Subtle dark vignette for HUD legibility when fill-light is off */}
       {!fillLightOn && (
         <div className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-b from-zinc-950/75 via-transparent to-zinc-950/88" />
       )}
@@ -95,16 +93,16 @@ export function Viewfinder({
         </button>
       </header>
 
-      {/* Center Reticle */}
-      <div className="relative z-20 flex flex-1 flex-col items-center justify-center px-6">
-        <div className="relative aspect-square w-full max-w-[268px]">
-          <span className="absolute left-0 top-0 h-11 w-11 rounded-tl-3xl border-l-4 border-t-4 border-emerald-400" />
-          <span className="absolute right-0 top-0 h-11 w-11 rounded-tr-3xl border-r-4 border-t-4 border-emerald-400" />
-          <span className="absolute bottom-0 left-0 h-11 w-11 rounded-bl-3xl border-b-4 border-l-4 border-emerald-400" />
-          <span className="absolute bottom-0 right-0 h-11 w-11 rounded-br-3xl border-b-4 border-r-4 border-emerald-400" />
+      {/* Wide full-screen scan zone — signals QR works anywhere on screen */}
+      <div className="relative z-20 flex flex-1 flex-col items-center justify-center px-4 py-3">
+        <div className="relative h-full max-h-[420px] w-full">
+          <span className="absolute left-0 top-0 h-10 w-10 rounded-tl-3xl border-l-4 border-t-4 border-emerald-400/90" />
+          <span className="absolute right-0 top-0 h-10 w-10 rounded-tr-3xl border-r-4 border-t-4 border-emerald-400/90" />
+          <span className="absolute bottom-0 left-0 h-10 w-10 rounded-bl-3xl border-b-4 border-l-4 border-emerald-400/90" />
+          <span className="absolute bottom-0 right-0 h-10 w-10 rounded-br-3xl border-b-4 border-r-4 border-emerald-400/90" />
 
           {isLive && !playBlocked && (
-            <div className="pointer-events-none absolute inset-x-4 inset-y-4 overflow-hidden">
+            <div className="pointer-events-none absolute inset-x-3 inset-y-3 overflow-hidden">
               <div className="scan-line h-0.5 w-full rounded-full bg-gradient-to-r from-transparent via-emerald-300 to-transparent shadow-[0_0_12px_#34d399]" />
             </div>
           )}
@@ -128,22 +126,22 @@ export function Viewfinder({
           )}
         </div>
 
-        <div className="mt-5 flex flex-col items-center gap-1.5 text-center">
-          <span className="rounded-full bg-zinc-950/85 px-3.5 py-1.5 text-xs font-semibold text-zinc-100 ring-1 ring-white/15 backdrop-blur-md">
+        <div className="mt-2.5 flex flex-col items-center gap-1 text-center">
+          <span className="rounded-full bg-zinc-950/85 px-3.5 py-1 text-xs font-semibold text-zinc-100 ring-1 ring-white/15 backdrop-blur-md">
             {prefs.preferredFacing === 'user'
-              ? 'Hold QR 25–40 cm away · fixed focus'
-              : 'Align UPI QR inside the frame'}
+              ? 'QR anywhere on screen · 25–40 cm away'
+              : 'QR anywhere on screen'}
           </span>
-          {prefs.preferredFacing === 'user' && prefs.audioCue && (
-            <span className="rounded-full bg-zinc-950/75 px-3 py-1 text-[11px] font-medium text-emerald-200 ring-1 ring-emerald-400/20 backdrop-blur-sm">
-              Chime &amp; vibrate on lock — safe eyes-free scan
+          {prefs.preferredFacing === 'user' && (prefs.audioCue || prefs.hapticCue) && (
+            <span className="rounded-full bg-zinc-950/75 px-3 py-0.5 text-[11px] font-medium text-emerald-200 ring-1 ring-emerald-400/20 backdrop-blur-sm">
+              Nudge on lock: {[prefs.audioCue ? 'Chime' : null, prefs.hapticCue ? 'Vibrate' : null, 'Flash'].filter(Boolean).join(' + ')}
             </span>
           )}
           {transientNotice && (
             <span
               role="status"
               aria-live="polite"
-              className="rounded-full bg-amber-950/90 px-3 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
+              className="rounded-full bg-amber-950/90 px-3 py-0.5 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40"
             >
               {transientNotice}
             </span>
@@ -152,13 +150,13 @@ export function Viewfinder({
       </div>
 
       {/* Bottom Thumb-Zone Controls */}
-      <footer className="safe-bottom relative z-20 flex flex-col items-center gap-3 px-4">
+      <footer className="safe-bottom relative z-20 flex flex-col items-center gap-2 px-4">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onToggleAudio}
             aria-pressed={prefs.audioCue}
-            className={`flex h-12 items-center gap-2 rounded-full border px-4 text-xs font-semibold backdrop-blur-md transition active:scale-95 ${
+            className={`flex h-11 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold backdrop-blur-md transition active:scale-95 ${
               prefs.audioCue
                 ? 'border-emerald-400/50 bg-emerald-500/25 text-emerald-100'
                 : 'border-white/15 bg-zinc-950/80 text-zinc-300'
@@ -171,7 +169,7 @@ export function Viewfinder({
             type="button"
             onClick={onToggleMirror}
             aria-pressed={prefs.mirrorPreview}
-            className={`flex h-12 items-center gap-2 rounded-full border px-4 text-xs font-semibold backdrop-blur-md transition active:scale-95 ${
+            className={`flex h-11 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold backdrop-blur-md transition active:scale-95 ${
               prefs.mirrorPreview
                 ? 'border-emerald-400/50 bg-emerald-500/25 text-emerald-100'
                 : 'border-white/15 bg-zinc-950/80 text-zinc-300'
@@ -182,12 +180,12 @@ export function Viewfinder({
           </button>
         </div>
 
-        <div className="grid w-full max-w-sm grid-cols-3 gap-2.5 rounded-3xl border border-white/15 bg-zinc-950/90 p-2 backdrop-blur-md">
+        <div className="grid w-full max-w-sm grid-cols-3 gap-2 rounded-3xl border border-white/15 bg-zinc-950/90 p-1.5 backdrop-blur-md">
           <button
             type="button"
             onClick={onToggleLight}
             aria-pressed={lightActive}
-            className={`flex h-14 flex-col items-center justify-center gap-1 rounded-2xl text-[11px] font-semibold transition active:scale-95 ${
+            className={`flex h-13 flex-col items-center justify-center gap-0.5 rounded-2xl text-[11px] font-semibold transition active:scale-95 ${
               lightActive
                 ? 'bg-zinc-50 text-zinc-950 shadow-[0_0_20px_rgba(255,255,255,0.45)]'
                 : 'bg-zinc-900/90 text-zinc-100 hover:bg-zinc-800'
@@ -200,7 +198,7 @@ export function Viewfinder({
           <button
             type="button"
             onClick={onPickImage}
-            className="flex h-14 flex-col items-center justify-center gap-1 rounded-2xl bg-zinc-900/90 text-[11px] font-semibold text-zinc-100 transition active:scale-95 hover:bg-zinc-800"
+            className="flex h-13 flex-col items-center justify-center gap-0.5 rounded-2xl bg-zinc-900/90 text-[11px] font-semibold text-zinc-100 transition active:scale-95 hover:bg-zinc-800"
           >
             <ImagePlus className="h-5 w-5 text-emerald-400" />
             Import QR
@@ -209,16 +207,12 @@ export function Viewfinder({
           <button
             type="button"
             onClick={onSwitchLens}
-            className="flex h-14 flex-col items-center justify-center gap-1 rounded-2xl bg-zinc-900/90 text-[11px] font-semibold text-zinc-100 transition active:scale-95 hover:bg-zinc-800"
+            className="flex h-13 flex-col items-center justify-center gap-0.5 rounded-2xl bg-zinc-900/90 text-[11px] font-semibold text-zinc-100 transition active:scale-95 hover:bg-zinc-800"
           >
             <RefreshCw className="h-5 w-5 text-sky-300" />
             {hasMultipleLenses ? 'Switch Lens' : 'Flip Cam'}
           </button>
         </div>
-
-        <p className="rounded-full bg-zinc-950/75 px-3 py-0.5 text-[11px] text-zinc-300 backdrop-blur-sm">
-          On-device only · Zero history · Client-side UPI helper
-        </p>
       </footer>
     </div>
   );

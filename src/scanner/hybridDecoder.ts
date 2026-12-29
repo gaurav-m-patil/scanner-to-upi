@@ -18,7 +18,7 @@ export interface WorkerClient {
   warmup(): Promise<void>;
   decode(
     imageData: ImageData,
-    options: { tryInvert: boolean; tryHarder: boolean },
+    options: { tryInvert: boolean; tryHarder: boolean; binarizer?: 'LocalAverage' | 'GlobalHistogram' },
   ): Promise<DetectedQr[]>;
   dispose(): void;
 }
@@ -120,6 +120,7 @@ function defaultWorkerFactory(onFatal?: () => void): WorkerClient {
             height: imageData.height,
             tryInvert: options.tryInvert,
             tryHarder: options.tryHarder,
+            binarizer: options.binarizer,
           },
           [buffer],
         );
@@ -146,11 +147,12 @@ function computePassTransform(srcW: number, srcH: number, pass: ScanPass): CropT
     const side = Math.round(Math.min(srcW, srcH) * 0.72);
     const sx = Math.max(0, Math.round((srcW - side) / 2));
     const sy = Math.max(0, Math.round((srcH - side) / 2));
-    const target = Math.min(720, side);
+    const target = Math.min(840, side);
     return { sx, sy, sw: side, sh: side, dw: target, dh: target, mirrored: false };
   }
 
-  const maxEdge = pass === 'inverted' ? 960 : 1024;
+  // Scan the ENTIRE frame at high sharpness so QRs anywhere (edges/corners/small standees) lock fast
+  const maxEdge = pass === 'full_hi' ? 1600 : pass === 'full' ? 1280 : 1080;
   const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
   return {
     sx: 0,
@@ -281,7 +283,9 @@ export function createHybridDecoder(options?: {
     }
     const raw = await ensureWorker().decode(drawn.imageData, {
       tryInvert: pass === 'inverted',
-      tryHarder: pass === 'inverted' || pass === 'full',
+      tryHarder: pass === 'full_hi' || pass === 'inverted' || pass === 'full' || pass === 'mirror',
+      // Alternate GlobalHistogram on full_hi to cut through harsh glare/shadows on laminated standees
+      binarizer: pass === 'full_hi' ? 'GlobalHistogram' : 'LocalAverage',
     });
     return raw.map((q) => ({
       rawValue: q.rawValue,
@@ -328,13 +332,13 @@ export function createHybridDecoder(options?: {
 
     async decodeBitmap(bitmap, pass) {
       if (disposed) return [];
-      if (pass !== 'mirror' && pass !== 'inverted') {
+      if (pass === 'full' || pass === 'center') {
         const nativeRes = await runNative(bitmap);
         if (nativeRes !== null && nativeRes.length > 0) {
           return nativeRes.map((q) => ({ ...q, pass }));
         }
-        if (nativeRes !== null && pass === 'center') return [];
       }
+      // Fall straight through to zxing-wasm even when native BarcodeDetector finds nothing
       return decodeWithWorker(bitmap, bitmap.width, bitmap.height, pass);
     },
 
@@ -345,8 +349,8 @@ export function createHybridDecoder(options?: {
         if (nativeRes !== null && nativeRes.length > 0) {
           return nativeRes.map((q) => ({ ...q, pass }));
         }
-        if (nativeRes !== null && pass === 'center') return [];
       }
+      // Always give zxing-wasm a shot on miss (catches corners, skew, blur native detector misses)
       return decodeWithWorker(video, video.videoWidth, video.videoHeight, pass);
     },
 
@@ -354,11 +358,13 @@ export function createHybridDecoder(options?: {
       if (disposed) return { qrs: [], snapshot: file };
       const bitmap = await createImageBitmap(file);
       try {
-        // Try native full-image first, then zxing-wasm full + inverted + mirror passes for tricky screenshots
         const nativeRes = await runNative(bitmap);
         let qrs: DetectedQr[] = nativeRes ? nativeRes.map((q) => ({ ...q, pass: 'full' as const })) : [];
         if (qrs.length === 0) {
           qrs = await decodeWithWorker(bitmap, bitmap.width, bitmap.height, 'full');
+        }
+        if (qrs.length === 0) {
+          qrs = await decodeWithWorker(bitmap, bitmap.width, bitmap.height, 'full_hi');
         }
         if (qrs.length === 0) {
           qrs = await decodeWithWorker(bitmap, bitmap.width, bitmap.height, 'inverted');
