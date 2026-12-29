@@ -10,7 +10,12 @@ const MAX_RAM_ENTRIES = 32;
 
 export function buildCooldownKey(vpa: string, amount: string | null): string {
   const normVpa = vpa.trim().toLowerCase();
-  const normAmt = amount ? amount.trim() : '';
+  let normAmt = '';
+  if (amount) {
+    const t = amount.trim();
+    const num = Number(t);
+    normAmt = /^\d+(?:\.\d{1,2})?$/.test(t) && Number.isFinite(num) ? num.toFixed(2) : t;
+  }
   return `${normVpa}|${normAmt}`;
 }
 

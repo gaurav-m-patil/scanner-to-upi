@@ -215,9 +215,10 @@ describe('upiParser', () => {
     const emv = buildEmvWithCrc(body);
     const res = parseQrPayload(emv);
 
-    expect(res.status).toBe('safe');
-    if (res.status !== 'safe') return;
+    expect(res.status).toBe('warn');
+    if (res.status !== 'warn') return;
     expect(res.kind).toBe('bharat_qr');
+    expect(res.warnings.some((w) => w.code === 'unsigned_merchant')).toBe(true);
     expect(res.vpa).toBe('merchant@sbi');
     expect(res.payeeName).toBe('BharatShop');
     expect(res.merchantCode).toBe('5411');
@@ -237,6 +238,64 @@ describe('upiParser', () => {
     if (res.status === 'blocked') {
       expect(res.reasons.some((r) => r.code === 'emv_bad_crc')).toBe(true);
     }
+  });
+
+  it('verifies UTF-8 Hindi BharatQR CRC-16, emits unsigned_merchant, keeps literal @, and blocks duplicate tags', () => {
+    const hindiName = 'शर्मा चाय';
+    const t26 = '0010A0000005240112merchant@sbi';
+    const body = `00020101021126${t26.length.toString().padStart(2, '0')}${t26}5204541153033565802IN59${hindiName.length.toString().padStart(2, '0')}${hindiName}`;
+    const emv = buildEmvWithCrc(body);
+    const res = parseQrPayload(emv);
+    expect(res.status).toBe('warn');
+    if (res.status === 'warn') {
+      expect(res.payeeName).toBe(hindiName);
+      expect(res.rawUri).toContain('pa=merchant@sbi');
+      expect(res.rawUri).not.toContain('%40');
+      expect(res.warnings.some((w) => w.code === 'unsigned_merchant')).toBe(true);
+    }
+
+    // Duplicate tag 54 (amount) must be blocked
+    const dupBody = `00020101021126${t26.length.toString().padStart(2, '0')}${t26}5303356540510.00540599.005802IN5904Shop`;
+    expect(parseQrPayload(buildEmvWithCrc(dupBody)).status).toBe('blocked');
+  });
+
+  it('blocks hidden-char parameter keys, duplicate pn/amrule, semicolon smuggling, and mixed-script payee names', () => {
+    const attacks = [
+      'upi://pay?pa=real@okaxis&p%00a=evil@okaxis',
+      'upi://pay?pa=real@okaxis&p%E2%80%8Ba=evil@okaxis',
+      'upi://pay?pa=real@okaxis&pn=Real&pn=Fake',
+      'upi://mandate?pa=real@okaxis&amrule=MAX&amrule=EXACT',
+      'upi://pay?pa=real@okaxis&tn=hello;pa=evil@okaxis',
+    ];
+    for (const a of attacks) {
+      expect(parseQrPayload(a).status, a).toBe('blocked');
+    }
+
+    // Stray % next to encoded BiDi control must still decode & flag BiDi!
+    const strayPct = parseQrPayload('upi://pay?pa=shop@okaxis&pn=50%OFF%E2%80%AEBank');
+    expect(strayPct.status).toBe('warn');
+    if (strayPct.status === 'warn') {
+      expect(strayPct.warnings.some((w) => w.code === 'bidi_or_invisible')).toBe(true);
+      expect(strayPct.payeeName).not.toContain('\u202E');
+    }
+
+    // Mixed Latin + Cyrillic payee name warning
+    const mixed = parseQrPayload('upi://pay?pa=shop@okaxis&pn=StаteBank'); // Cyrillic а
+    expect(mixed.status).toBe('warn');
+    if (mixed.status === 'warn') {
+      expect(mixed.warnings.some((w) => w.code === 'bidi_or_invisible')).toBe(true);
+    }
+  });
+
+  it('sanitizes and validates upi://mandate fields and strips #fragment', () => {
+    const m = parseQrPayload('upi://mandate?pa=sub@okicici&pn=App\u061C&am=999.00&recur=MONTHLY#evil');
+    expect(m.status).toBe('warn_mandate');
+    if (m.status === 'warn_mandate') {
+      expect(m.rawUri).not.toContain('#evil');
+      expect(m.payeeName).toBe('App');
+      expect(m.warnings.some((w) => w.code === 'bidi_or_invisible')).toBe(true);
+    }
+    expect(parseQrPayload('upi://mandate?pa=аdmin@okicici&am=999').status).toBe('blocked');
   });
 
   it('sanitizes control chars from display text', () => {

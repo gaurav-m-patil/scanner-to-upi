@@ -5,9 +5,11 @@ export const initialScannerState: ScannerState = {
   parsed: null,
   snapshot: null,
   bbox: null,
+  matchedPass: null,
   candidates: [],
   errorCode: null,
   errorMessage: null,
+  transientNotice: null,
   cooldownHitAt: null,
   returnRecovery: false,
   mandateAcknowledged: false,
@@ -15,6 +17,7 @@ export const initialScannerState: ScannerState = {
   torchAvailable: false,
   torchOn: false,
   fillLightOn: false,
+  playBlocked: false,
   lastHandoffMethod: null,
   lastAppId: null,
 };
@@ -24,12 +27,15 @@ function clearLockedPayload(state: ScannerState): Partial<ScannerState> {
     parsed: null,
     snapshot: null,
     bbox: null,
+    matchedPass: null,
     candidates: [],
     errorCode: null,
     errorMessage: null,
+    transientNotice: null,
     cooldownHitAt: null,
     returnRecovery: false,
     mandateAcknowledged: false,
+    playBlocked: false,
     lastHandoffMethod: null,
     lastAppId: null,
     torchOn: state.torchOn,
@@ -63,10 +69,15 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
         status: 'SCANNING',
         activeDeviceId: event.deviceId,
         torchAvailable: event.torchAvailable,
+        playBlocked: Boolean(event.playBlocked),
         torchOn: false,
         errorCode: null,
         errorMessage: null,
+        transientNotice: null,
       };
+
+    case 'CAM_PLAY_RESUMED':
+      return { ...state, playBlocked: false };
 
     case 'CAM_ERROR':
       return {
@@ -76,6 +87,7 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
         errorMessage: event.message,
         torchAvailable: false,
         torchOn: false,
+        playBlocked: false,
       };
 
     case 'START_IMAGE_DECODE':
@@ -93,6 +105,9 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
         errorMessage: event.message,
       };
 
+    case 'TRANSIENT_NOTICE':
+      return { ...state, transientNotice: event.message };
+
     case 'QR_BATCH_DECODED': {
       if (event.items.length === 0) {
         return {
@@ -102,12 +117,10 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
         };
       }
 
-      // Deduplicate by exact rawValue
       const uniqueItems = Array.from(
         new Map(event.items.map((item) => [item.rawValue, item])).values(),
       );
 
-      // Prioritize valid UPI pay QRs over non-UPI clutter (e.g., Wi-Fi QR on the same counter)
       const upiPayItems = uniqueItems.filter((item) => isUpiPay(item.parsed));
       const distinctVpas = new Set(
         upiPayItems.map((item) => (item.parsed as ParsedUpiPay).vpa.toLowerCase()),
@@ -125,6 +138,7 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
             id: `${candidates.length}-${key}`,
             rawValue: item.rawValue,
             bbox: item.bbox,
+            pass: item.pass ?? null,
             parsed,
           });
         }
@@ -135,6 +149,8 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
           snapshot: event.snapshot,
           parsed: null,
           bbox: null,
+          matchedPass: null,
+          transientNotice: null,
           cooldownHitAt: null,
           returnRecovery: false,
           mandateAcknowledged: false,
@@ -154,7 +170,9 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
           parsed: chosen.parsed,
           snapshot: event.snapshot,
           bbox: chosen.bbox,
+          matchedPass: chosen.pass ?? null,
           candidates: [],
+          transientNotice: null,
           cooldownHitAt: null,
           returnRecovery: false,
           mandateAcknowledged: false,
@@ -169,7 +187,9 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
           parsed: chosen.parsed,
           snapshot: event.snapshot,
           bbox: chosen.bbox,
+          matchedPass: chosen.pass ?? null,
           candidates: [],
+          transientNotice: null,
           cooldownHitAt: null,
           returnRecovery: false,
           mandateAcknowledged: false,
@@ -177,15 +197,16 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
         };
       }
 
-      const hit = event.cooldownCheck(chosen.parsed.vpa, chosen.parsed.amount);
       return {
         ...state,
         status: 'LOCKED_READY',
         parsed: chosen.parsed,
         snapshot: event.snapshot,
         bbox: chosen.bbox,
+        matchedPass: chosen.pass ?? null,
         candidates: [],
-        cooldownHitAt: hit,
+        transientNotice: null,
+        cooldownHitAt: event.cooldownHitAt,
         returnRecovery: false,
         mandateAcknowledged: false,
         torchOn: false,
@@ -195,14 +216,14 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
     case 'PICK_CANDIDATE': {
       const picked = state.candidates.find((c) => c.id === event.candidateId);
       if (!picked) return state;
-      const hit = event.cooldownCheck(picked.parsed.vpa, picked.parsed.amount);
       return {
         ...state,
         status: 'LOCKED_READY',
         parsed: picked.parsed,
         bbox: picked.bbox,
+        matchedPass: picked.pass,
         candidates: [],
-        cooldownHitAt: hit,
+        cooldownHitAt: event.cooldownHitAt,
         returnRecovery: false,
         mandateAcknowledged: false,
       };
@@ -244,10 +265,7 @@ export function scannerReducer(state: ScannerState, event: ScannerEvent): Scanne
       if (state.status === 'PAUSED_HIDDEN') {
         return { ...state, status: 'REQUESTING_CAM' };
       }
-      if (
-        (state.status === 'LOCKED_READY' || state.status === 'WARNING_GATE') &&
-        state.lastHandoffMethod === 'intent'
-      ) {
+      if (state.status === 'LOCKED_READY' && state.lastHandoffMethod === 'intent') {
         return { ...state, returnRecovery: true };
       }
       return state;

@@ -23,6 +23,11 @@ export interface WorkerClient {
   dispose(): void;
 }
 
+export interface ExtractedFrame {
+  imageData: ImageData;
+  transform: CropTransform;
+}
+
 export interface HybridDecoder {
   warmup(): Promise<void>;
   decodeBitmap(bitmap: ImageBitmap, pass: ScanPass): Promise<DetectedQr[]>;
@@ -32,7 +37,7 @@ export interface HybridDecoder {
   dispose(): void;
 }
 
-interface CropTransform {
+export interface CropTransform {
   sx: number;
   sy: number;
   sw: number;
@@ -42,7 +47,7 @@ interface CropTransform {
   mirrored: boolean;
 }
 
-function defaultWorkerFactory(): WorkerClient {
+function defaultWorkerFactory(onFatal?: () => void): WorkerClient {
   const worker = new Worker(new URL('./decodeWorker.ts', import.meta.url), { type: 'module' });
   let nextId = 1;
   const pending = new Map<
@@ -68,6 +73,12 @@ function defaultWorkerFactory(): WorkerClient {
       entry.reject(err);
     }
     pending.clear();
+    try {
+      worker.terminate();
+    } catch {
+      // Ignore
+    }
+    onFatal?.();
   };
 
   return {
@@ -85,7 +96,21 @@ function defaultWorkerFactory(): WorkerClient {
         imageData.data.byteOffset + imageData.data.byteLength,
       );
       return new Promise<DetectedQr[]>((resolve, reject) => {
-        pending.set(id, { resolve, reject });
+        const timeoutId = window.setTimeout(() => {
+          if (pending.delete(id)) {
+            reject(new Error('worker_decode_timeout'));
+          }
+        }, 5000);
+        pending.set(id, {
+          resolve: (res) => {
+            window.clearTimeout(timeoutId);
+            resolve(res);
+          },
+          reject: (err) => {
+            window.clearTimeout(timeoutId);
+            reject(err);
+          },
+        });
         worker.postMessage(
           {
             id,
@@ -152,13 +177,20 @@ function mapBboxBack(bbox: QrBbox, t: CropTransform): QrBbox {
 
 export function createHybridDecoder(options?: {
   barcodeDetectorCtor?: BarcodeDetectorCtorLike | null;
-  workerFactory?: () => WorkerClient;
+  workerFactory?: (onFatal?: () => void) => WorkerClient;
+  frameExtractor?: (
+    source: CanvasImageSource,
+    srcW: number,
+    srcH: number,
+    pass: ScanPass,
+  ) => ExtractedFrame | null;
 }): HybridDecoder {
   const ctor =
     options && 'barcodeDetectorCtor' in options
       ? options.barcodeDetectorCtor
       : getDefaultDetectorCtor();
   const makeWorker = options?.workerFactory ?? defaultWorkerFactory;
+  const extractFrame = options?.frameExtractor;
 
   let nativeDetector: BarcodeDetectorLike | null | undefined = undefined;
   let worker: WorkerClient | null = null;
@@ -190,7 +222,9 @@ export function createHybridDecoder(options?: {
 
   function ensureWorker(): WorkerClient {
     if (!worker) {
-      worker = makeWorker();
+      worker = makeWorker(() => {
+        worker = null;
+      });
     }
     return worker;
   }
@@ -239,14 +273,11 @@ export function createHybridDecoder(options?: {
     srcH: number,
     pass: ScanPass,
   ): Promise<DetectedQr[]> {
-    const drawn = drawToImageData(source, srcW, srcH, pass);
+    const drawn = extractFrame
+      ? extractFrame(source, srcW, srcH, pass)
+      : drawToImageData(source, srcW, srcH, pass);
     if (!drawn) {
-      // Headless test fallback when canvas context isn't implemented (e.g. jsdom)
-      const fallback = new ImageData(new Uint8ClampedArray(4), 1, 1);
-      return ensureWorker().decode(fallback, {
-        tryInvert: pass === 'inverted',
-        tryHarder: pass === 'inverted' || pass === 'full',
-      });
+      return [];
     }
     const raw = await ensureWorker().decode(drawn.imageData, {
       tryInvert: pass === 'inverted',
@@ -255,6 +286,7 @@ export function createHybridDecoder(options?: {
     return raw.map((q) => ({
       rawValue: q.rawValue,
       bbox: mapBboxBack(q.bbox, drawn.transform),
+      pass,
     }));
   }
 
@@ -284,8 +316,8 @@ export function createHybridDecoder(options?: {
 
   return {
     async warmup() {
-      const native = await resolveNativeDetector();
-      if (!native && !disposed) {
+      await resolveNativeDetector();
+      if (!disposed) {
         try {
           await ensureWorker().warmup();
         } catch {
@@ -298,7 +330,9 @@ export function createHybridDecoder(options?: {
       if (disposed) return [];
       if (pass !== 'mirror' && pass !== 'inverted') {
         const nativeRes = await runNative(bitmap);
-        if (nativeRes !== null && nativeRes.length > 0) return nativeRes;
+        if (nativeRes !== null && nativeRes.length > 0) {
+          return nativeRes.map((q) => ({ ...q, pass }));
+        }
         if (nativeRes !== null && pass === 'center') return [];
       }
       return decodeWithWorker(bitmap, bitmap.width, bitmap.height, pass);
@@ -308,7 +342,9 @@ export function createHybridDecoder(options?: {
       if (disposed || video.videoWidth <= 0 || video.videoHeight <= 0) return [];
       if (pass === 'full' || pass === 'center') {
         const nativeRes = await runNative(video);
-        if (nativeRes !== null && nativeRes.length > 0) return nativeRes;
+        if (nativeRes !== null && nativeRes.length > 0) {
+          return nativeRes.map((q) => ({ ...q, pass }));
+        }
         if (nativeRes !== null && pass === 'center') return [];
       }
       return decodeWithWorker(video, video.videoWidth, video.videoHeight, pass);
@@ -319,7 +355,8 @@ export function createHybridDecoder(options?: {
       const bitmap = await createImageBitmap(file);
       try {
         // Try native full-image first, then zxing-wasm full + inverted + mirror passes for tricky screenshots
-        let qrs = (await runNative(bitmap)) ?? [];
+        const nativeRes = await runNative(bitmap);
+        let qrs: DetectedQr[] = nativeRes ? nativeRes.map((q) => ({ ...q, pass: 'full' as const })) : [];
         if (qrs.length === 0) {
           qrs = await decodeWithWorker(bitmap, bitmap.width, bitmap.height, 'full');
         }

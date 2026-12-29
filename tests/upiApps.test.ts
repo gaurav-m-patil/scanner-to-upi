@@ -85,4 +85,16 @@ describe('upiApps', () => {
       expect(buildEditedAmountUri(fixedAmt, '50')).toBeNull();
     }
   });
+
+  it('supports upi://pay/? slash syntax and strips empty am= before appending', () => {
+    const slash = 'upi://pay/?pa=chai@okicici&pn=Chai&am=&cu=INR&';
+    const parsed = parseQrPayload(slash);
+    expect(parsed.status).toBe('safe');
+    if (parsed.status !== 'safe') return;
+
+    expect(buildAppHandoffUrl(parsed.rawUri, 'phonepe', 'android')).toContain('intent://pay?pa=chai@okicici');
+    const edited = buildEditedAmountUri(parsed, '40');
+    expect(edited).toBe('upi://pay?pa=chai@okicici&pn=Chai&cu=INR&am=40.00');
+    expect((edited?.match(/am=/g) ?? []).length).toBe(1);
+  });
 });

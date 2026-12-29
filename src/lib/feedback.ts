@@ -1,7 +1,9 @@
+export type FeedbackTone = 'safe' | 'warn' | 'blocked';
+
 export interface FeedbackEngine {
   unlockAudio(): void;
-  playLockChime(): void;
-  triggerHaptic(): void;
+  playTone(tone: FeedbackTone): void;
+  triggerHaptic(tone?: FeedbackTone): void;
   speakPayee(text: string): void;
   dispose(): void;
 }
@@ -32,33 +34,46 @@ export function createFeedbackEngine(): FeedbackEngine {
     unlockAudio() {
       ensureContext();
     },
-    playLockChime() {
+    playTone(tone) {
       const audio = ensureContext();
       if (!audio) return;
       try {
         const now = audio.currentTime;
-        const notes = [880, 1318.51]; // Crisp A5 -> E6 double confirmation chime
-        notes.forEach((freq, idx) => {
+        const spec =
+          tone === 'safe'
+            ? { freqs: [880, 1318.51], wave: 'sine' as OscillatorType, gap: 0.085, dur: 0.14 }
+            : tone === 'warn'
+              ? { freqs: [659.25, 587.33], wave: 'triangle' as OscillatorType, gap: 0.12, dur: 0.16 }
+              : { freqs: [220, 185], wave: 'sawtooth' as OscillatorType, gap: 0.14, dur: 0.18 };
+
+        spec.freqs.forEach((freq, idx) => {
           const osc = audio.createOscillator();
           const gain = audio.createGain();
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(freq, now + idx * 0.085);
-          gain.gain.setValueAtTime(0.0001, now + idx * 0.085);
-          gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.085 + 0.015);
-          gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.085 + 0.14);
+          const start = now + idx * spec.gap;
+          osc.type = spec.wave;
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.exponentialRampToValueAtTime(tone === 'blocked' ? 0.12 : 0.18, start + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + spec.dur);
           osc.connect(gain);
           gain.connect(audio.destination);
-          osc.start(now + idx * 0.085);
-          osc.stop(now + idx * 0.085 + 0.16);
+          osc.start(start);
+          osc.stop(start + spec.dur + 0.02);
         });
       } catch {
         // Ignore audio errors on locked devices
       }
     },
-    triggerHaptic() {
+    triggerHaptic(tone = 'safe') {
       try {
         if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-          navigator.vibrate([55, 35, 110]);
+          if (tone === 'blocked') {
+            navigator.vibrate([160, 80, 160, 80, 220]);
+          } else if (tone === 'warn') {
+            navigator.vibrate([90, 60, 90]);
+          } else {
+            navigator.vibrate([55, 35, 110]);
+          }
         }
       } catch {
         // Ignore unsupported browsers
@@ -67,10 +82,10 @@ export function createFeedbackEngine(): FeedbackEngine {
     speakPayee(text: string) {
       try {
         if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-        const clean = text.trim().slice(0, 60);
+        const clean = text.trim().slice(0, 80);
         if (!clean) return;
         window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(`Scanned ${clean}`);
+        const utter = new SpeechSynthesisUtterance(clean);
         utter.rate = 1.08;
         utter.pitch = 1;
         utter.volume = 0.9;

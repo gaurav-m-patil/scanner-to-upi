@@ -94,6 +94,7 @@ export interface QrBbox {
 export interface DetectedQr {
   rawValue: string;
   bbox: QrBbox;
+  pass?: ScanPass;
 }
 
 export type ScanPass = 'center' | 'full' | 'inverted' | 'mirror';
@@ -157,6 +158,7 @@ export interface MultiQrCandidate {
   id: string;
   rawValue: string;
   bbox: QrBbox;
+  pass: ScanPass | null;
   parsed: ParsedUpiPay;
 }
 
@@ -165,9 +167,11 @@ export interface ScannerState {
   parsed: ParsedQrResult | null;
   snapshot: Blob | null;
   bbox: QrBbox | null;
+  matchedPass: ScanPass | null;
   candidates: MultiQrCandidate[];
   errorCode: CameraErrorCode | null;
   errorMessage: string | null;
+  transientNotice: string | null;
   cooldownHitAt: number | null;
   returnRecovery: boolean;
   mandateAcknowledged: boolean;
@@ -175,6 +179,7 @@ export interface ScannerState {
   torchAvailable: boolean;
   torchOn: boolean;
   fillLightOn: boolean;
+  playBlocked: boolean;
   lastHandoffMethod: 'intent' | 'copy' | 'share_qr' | null;
   lastAppId: UpiAppId | null;
 }
@@ -184,17 +189,19 @@ export type ScannerEvent =
   | { type: 'INIT_PRIMER' }
   | { type: 'INIT_REQUEST_CAM' }
   | { type: 'REQUEST_CAM' }
-  | { type: 'CAM_LIVE'; deviceId: string | null; torchAvailable: boolean }
+  | { type: 'CAM_LIVE'; deviceId: string | null; torchAvailable: boolean; playBlocked?: boolean }
+  | { type: 'CAM_PLAY_RESUMED' }
   | { type: 'CAM_ERROR'; code: CameraErrorCode; message: string }
   | { type: 'START_IMAGE_DECODE' }
   | { type: 'IMAGE_DECODE_EMPTY'; message: string }
+  | { type: 'TRANSIENT_NOTICE'; message: string | null }
   | {
       type: 'QR_BATCH_DECODED';
-      items: Array<{ rawValue: string; bbox: QrBbox; parsed: ParsedQrResult }>;
+      items: Array<{ rawValue: string; bbox: QrBbox; pass?: ScanPass; parsed: ParsedQrResult }>;
       snapshot: Blob | null;
-      cooldownCheck: (vpa: string, amount: string | null) => number | null;
+      cooldownHitAt: number | null;
     }
-  | { type: 'PICK_CANDIDATE'; candidateId: string; cooldownCheck: (vpa: string, amount: string | null) => number | null }
+  | { type: 'PICK_CANDIDATE'; candidateId: string; cooldownHitAt: number | null }
   | { type: 'ACK_MANDATE' }
   | { type: 'DISMISS_TO_SCAN' }
   | { type: 'DISMISS_COOLDOWN' }

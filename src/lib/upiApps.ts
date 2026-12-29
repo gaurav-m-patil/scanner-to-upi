@@ -102,11 +102,13 @@ export function getVisibleAppsForPlatform(
 }
 
 function extractPayQuery(rawUri: string): string | null {
-  const match = /^upi:\/\/pay\?(.+)$/i.exec(rawUri.trim());
+  const cleaned = rawUri.trim().replace(/[\r\n\u0000-\u001F\u007F]/g, '');
+  const match = /^upi:\/\/pay\/?\?([\s\S]+)$/i.exec(cleaned);
   if (!match || !match[1]) return null;
   // Strip any fragment so Android intent://#Intent;... cannot be injected via rawUri
   const hashIdx = match[1].indexOf('#');
-  return hashIdx === -1 ? match[1] : match[1].slice(0, hashIdx);
+  const query = hashIdx === -1 ? match[1] : match[1].slice(0, hashIdx);
+  return query.trim() || null;
 }
 
 export function buildAppHandoffUrl(
@@ -148,6 +150,17 @@ export function buildEditedAmountUri(parsed: ParsedUpiPay, amountInput: string):
 
   const query = extractPayQuery(parsed.rawUri);
   if (!query) return null;
+  // Strip any empty/existing am= key and blank segments so we never emit duplicate am= (HPP)
+  const kept = query.split('&').filter((seg) => {
+    if (!seg) return false;
+    const eq = seg.indexOf('=');
+    const rawKey = eq === -1 ? seg : seg.slice(0, eq);
+    try {
+      return decodeURIComponent(rawKey).trim().toLowerCase() !== 'am';
+    } catch {
+      return rawKey.trim().toLowerCase() !== 'am';
+    }
+  });
   const formatted = num.toFixed(2);
-  return `upi://pay?${query}&am=${formatted}`;
+  return `upi://pay?${kept.join('&')}&am=${formatted}`;
 }

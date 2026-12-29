@@ -1,23 +1,31 @@
 import { classifyCameraError, formatCameraErrorMessage, resolveCameraPlan } from '../lib/cameraPolicy';
+import { parseQrPayload } from '../lib/upiParser';
 import type { CameraErrorCode, DetectedQr, FlipScanPrefs, ScanPass } from '../types/flipscan';
 import type { HybridDecoder } from './hybridDecoder';
 
 export interface CameraControllerCallbacks {
-  onLive(info: { deviceId: string | null; torchAvailable: boolean; devices: MediaDeviceInfo[] }): void;
+  onLive(info: {
+    deviceId: string | null;
+    torchAvailable: boolean;
+    devices: MediaDeviceInfo[];
+    playBlocked?: boolean;
+  }): void;
   onError(code: CameraErrorCode, message: string): void;
   onQrBatch(qrs: DetectedQr[], snapshot: Blob | null): void;
+  onTransientNotice?(message: string | null): void;
 }
 
 export interface CameraController {
   start(videoEl: HTMLVideoElement, prefs: FlipScanPrefs): Promise<void>;
   stop(): void;
+  resumePlayback(): Promise<boolean>;
   setTorch(on: boolean): Promise<boolean>;
   listDevices(): Promise<MediaDeviceInfo[]>;
 }
 
 const PASS_SEQUENCE: readonly ScanPass[] = ['center', 'full', 'center', 'inverted', 'mirror'];
-const FAST_INTERVAL_MS = 85; // ~12 fps during active initial search
-const IDLE_INTERVAL_MS = 200; // ~5 fps after 15 s to curb heat/battery
+const FAST_INTERVAL_MS = 85;
+const IDLE_INTERVAL_MS = 200;
 const IDLE_THRESHOLD_MS = 15_000;
 
 async function captureFrameSnapshot(video: HTMLVideoElement): Promise<Blob | null> {
@@ -45,6 +53,7 @@ export function createCameraController(
 ): CameraController {
   let stream: MediaStream | null = null;
   let videoTrack: MediaStreamTrack | null = null;
+  let trackEndedHandler: (() => void) | null = null;
   let videoEl: HTMLVideoElement | null = null;
   let generation = 0;
   let decoding = false;
@@ -54,6 +63,7 @@ export function createCameraController(
   let scanStartedAt = 0;
   let passIndex = 0;
   let running = false;
+  let lastNoticeAt = 0;
 
   function stopLoop() {
     running = false;
@@ -69,6 +79,10 @@ export function createCameraController(
 
   function releaseStream() {
     stopLoop();
+    if (videoTrack && trackEndedHandler) {
+      videoTrack.removeEventListener('ended', trackEndedHandler);
+      trackEndedHandler = null;
+    }
     if (stream) {
       for (const track of stream.getTracks()) {
         try {
@@ -118,11 +132,25 @@ export function createCameraController(
       try {
         const qrs = await decoder.decodeVideoFrame(videoEl, pass);
         if (myGen === generation && running && qrs.length > 0) {
-          const snapshot = await captureFrameSnapshot(videoEl);
-          if (myGen === generation && running) {
-            releaseStream();
-            callbacks.onQrBatch(qrs, snapshot);
-            return;
+          // On live camera sweep, ignore harmless non-UPI clutter (e.g., Wi-Fi/promo QR) with a soft toast
+          // while still immediately locking UPI QRs, mandates, and dangerous schemes/HPP/bad CRC.
+          const parsedAll = qrs.map((q) => parseQrPayload(q.rawValue));
+          const allHarmlessNonUpi = parsedAll.every(
+            (p) => p.status === 'blocked' && p.kind === 'non_upi_url',
+          );
+          if (allHarmlessNonUpi) {
+            if (now - lastNoticeAt > 1800) {
+              lastNoticeAt = now;
+              callbacks.onTransientNotice?.('Ignoring non-UPI QR — keep pointing at the payment QR');
+            }
+          } else {
+            callbacks.onTransientNotice?.(null);
+            const snapshot = await captureFrameSnapshot(videoEl);
+            if (myGen === generation && running) {
+              releaseStream();
+              callbacks.onQrBatch(qrs, snapshot);
+              return;
+            }
           }
         }
       } catch {
@@ -139,7 +167,8 @@ export function createCameraController(
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return [];
     try {
       const all = await navigator.mediaDevices.enumerateDevices();
-      return all.filter((d) => d.kind === 'videoinput');
+      // Filter blank pre-permission deviceIds so UI never shows un-pinnable ghost rows
+      return all.filter((d) => d.kind === 'videoinput' && Boolean(d.deviceId));
     } catch {
       return [];
     }
@@ -156,9 +185,6 @@ export function createCameraController(
         return;
       }
 
-      // Warm decoder in parallel with camera startup
-      void decoder.warmup();
-
       const existingDevices = await listDevices();
       if (myGen !== generation) return;
 
@@ -169,7 +195,6 @@ export function createCameraController(
       } catch (firstErr) {
         if (myGen !== generation) return;
         const firstCode = classifyCameraError(firstErr);
-        // Auto-downgrade constraints once if high-res or exact deviceId failed
         if (firstCode === 'overconstrained' || firstCode === 'not_found') {
           try {
             acquired = await navigator.mediaDevices.getUserMedia({
@@ -195,17 +220,29 @@ export function createCameraController(
 
       stream = acquired;
       videoTrack = acquired.getVideoTracks()[0] ?? null;
+
+      if (videoTrack) {
+        trackEndedHandler = () => {
+          if (myGen === generation && running) {
+            releaseStream();
+            callbacks.onError('in_use', 'Camera stream was interrupted by the system. Tap Retry to resume.');
+          }
+        };
+        videoTrack.addEventListener('ended', trackEndedHandler);
+      }
+
       const settings = videoTrack?.getSettings?.();
-      const caps = videoTrack?.getCapabilities?.() as MediaTrackCapabilities & { torch?: boolean } | undefined;
+      const caps = videoTrack?.getCapabilities?.() as (MediaTrackCapabilities & { torch?: boolean }) | undefined;
       const torchAvailable = Boolean(caps?.torch);
 
       videoEl.srcObject = acquired;
       videoEl.muted = true;
       videoEl.playsInline = true;
+      let playBlocked = false;
       try {
         await videoEl.play();
       } catch {
-        // Autoplay restriction shouldn't crash; user tap will resume
+        playBlocked = true;
       }
 
       if (myGen !== generation) {
@@ -222,15 +259,30 @@ export function createCameraController(
       scanStartedAt = performance.now();
       lastAttemptAt = 0;
       passIndex = 0;
+      lastNoticeAt = 0;
       running = true;
 
       callbacks.onLive({
         deviceId: settings?.deviceId ?? plan.selectedDeviceId,
         torchAvailable,
         devices: freshDevices,
+        playBlocked,
       });
 
+      // Warm decoder worker in parallel after live frame starts so inverted/mirror fallback never stalls
+      void decoder.warmup();
+
       scheduleNextTick(myGen);
+    },
+
+    async resumePlayback() {
+      if (!videoEl) return false;
+      try {
+        await videoEl.play();
+        return true;
+      } catch {
+        return false;
+      }
     },
 
     stop() {

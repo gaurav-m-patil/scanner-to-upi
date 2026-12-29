@@ -53,17 +53,19 @@ export function resolveCameraPlan(
         usedFallbackFromBlocked,
       };
     }
-    if (usedFallbackFromBlocked || blocked.size > 0) {
-      const first = available[0]!;
+    // Only pick an unlabeled device as fallback when we know all other labeled options are blocked;
+    // otherwise let facingMode guide the OS to the requested front/rear lens.
+    if (usedFallbackFromBlocked && available.length === 1) {
+      const only = available[0]!;
       return {
         constraints: {
           audio: false,
           video: {
             ...baseQuality,
-            deviceId: { exact: first.deviceId },
+            deviceId: { exact: only.deviceId },
           },
         },
-        selectedDeviceId: first.deviceId,
+        selectedDeviceId: only.deviceId,
         facingMode: prefs.preferredFacing,
         usedFallbackFromBlocked: true,
       };

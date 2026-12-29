@@ -21,4 +21,14 @@ describe('cooldown', () => {
     guard.clear();
     expect(guard.check(k1, 2000, 120_000)).toBeNull();
   });
+
+  it('normalizes equivalent decimal amounts (50 vs 50.00) and evicts LRU entries cleanly', () => {
+    expect(buildCooldownKey('a@okaxis', '50')).toBe(buildCooldownKey('a@okaxis', '50.00'));
+    const guard = createCooldownGuard();
+    for (let i = 0; i < 40; i++) {
+      guard.record(buildCooldownKey(`u${i}@okaxis`, null), i * 100);
+    }
+    expect(guard.check(buildCooldownKey('u0@okaxis', null), 5000, 120_000)).toBeNull();
+    expect(guard.check(buildCooldownKey('u39@okaxis', null), 5000, 120_000)).toBe(3900);
+  });
 });

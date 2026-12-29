@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createHybridDecoder, type WorkerClient } from '../src/scanner/hybridDecoder';
+import { createHybridDecoder, type ExtractedFrame, type WorkerClient } from '../src/scanner/hybridDecoder';
 import type { DetectedQr } from '../src/types/flipscan';
 
 function mockWorker(results: DetectedQr[]): WorkerClient {
@@ -10,14 +10,27 @@ function mockWorker(results: DetectedQr[]): WorkerClient {
   };
 }
 
+function fakeExtractor(): ExtractedFrame {
+  return {
+    imageData: {
+      data: new Uint8ClampedArray(4 * 4 * 4),
+      width: 4,
+      height: 4,
+      colorSpace: 'srgb',
+    } as ImageData,
+    transform: { sx: 0, sy: 0, sw: 400, sh: 400, dw: 4, dh: 4, mirrored: false },
+  };
+}
+
 describe('hybridDecoder', () => {
   it('falls back to zxing-wasm worker when BarcodeDetector is absent', async () => {
     const worker = mockWorker([
-      { rawValue: 'upi://pay?pa=tea@okicici', bbox: { x: 10, y: 10, width: 100, height: 100 } },
+      { rawValue: 'upi://pay?pa=tea@okicici', bbox: { x: 1, y: 1, width: 2, height: 2 } },
     ]);
     const decoder = createHybridDecoder({
       barcodeDetectorCtor: null,
       workerFactory: () => worker,
+      frameExtractor: () => fakeExtractor(),
     });
     const fakeBitmap = {
       width: 400,
@@ -28,6 +41,8 @@ describe('hybridDecoder', () => {
     const qrs = await decoder.decodeBitmap(fakeBitmap, 'center');
     expect(qrs).toHaveLength(1);
     expect(qrs[0]?.rawValue).toBe('upi://pay?pa=tea@okicici');
+    // Verify bbox scaled back to full source coordinates (400 / 4 = 100x)
+    expect(qrs[0]?.bbox).toEqual({ x: 100, y: 100, width: 200, height: 200 });
     expect(worker.decode).toHaveBeenCalledTimes(1);
     decoder.dispose();
     expect(worker.dispose).toHaveBeenCalledTimes(1);
@@ -49,6 +64,7 @@ describe('hybridDecoder', () => {
     const decoder = createHybridDecoder({
       barcodeDetectorCtor: FakeDetector,
       workerFactory: () => worker,
+      frameExtractor: () => fakeExtractor(),
     });
     const fakeBitmap = { width: 400, height: 400, close: vi.fn() } as unknown as ImageBitmap;
 
@@ -60,13 +76,13 @@ describe('hybridDecoder', () => {
 
   it('falls back to worker when BarcodeDetector reports no qr_code support or throws', async () => {
     const worker = mockWorker([
-      { rawValue: 'upi://pay?pa=fallback@ybl', bbox: { x: 0, y: 0, width: 80, height: 80 } },
+      { rawValue: 'upi://pay?pa=fallback@ybl', bbox: { x: 0, y: 0, width: 2, height: 2 } },
     ]);
     class BrokenDetector {
       static async getSupportedFormats() {
         return ['ean_13'];
       }
-      async detect() {
+      async detect(): Promise<Array<{ rawValue: string }>> {
         throw new Error('native crash');
       }
     }
@@ -74,6 +90,7 @@ describe('hybridDecoder', () => {
     const decoder = createHybridDecoder({
       barcodeDetectorCtor: BrokenDetector,
       workerFactory: () => worker,
+      frameExtractor: () => fakeExtractor(),
     });
     const fakeBitmap = { width: 400, height: 400, close: vi.fn() } as unknown as ImageBitmap;
 
