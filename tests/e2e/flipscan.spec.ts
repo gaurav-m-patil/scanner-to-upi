@@ -79,6 +79,15 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
     // Lock flash visual nudge fired
     await expect(page.getByTestId('lock-flash-overlay')).toBeAttached();
 
+    // Prominent Amount quick chip live-updates primary Android native chooser CTA
+    await expect(page.getByRole('button', { name: /Open UPI Apps to Pay/i })).toBeVisible();
+    await page.getByRole('button', { name: '₹50', exact: true }).click();
+    await expect(page.getByRole('button', { name: /Pay ₹50 in UPI Apps/i })).toBeVisible();
+
+    // Default Android flow hides uninstalled-app clutter until "Pick manually" is expanded
+    await expect(page.getByRole('button', { name: 'GPay', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: /Pick manually/i }).click();
+
     // ZERO duplicate app buttons (each UPI app appears ONCE)
     for (const shortLabel of ['GPay', 'PhonePe', 'Paytm', 'BHIM', 'CRED', 'Amazon']) {
       await expect(page.getByRole('button', { name: shortLabel, exact: true })).toHaveCount(1);
@@ -136,7 +145,8 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
 
     await expect(page.getByTestId('payee-vpa')).toHaveText('freshmart@ybl', { timeout: 15_000 });
     await expect(page.getByText('SIGNED MERCHANT')).toBeVisible();
-    await expect(page.getByText('₹249.50')).toBeVisible();
+    await expect(page.getByText('₹249.50', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pay ₹249.50 in UPI Apps' })).toBeVisible();
     // Optional amount editor MUST be absent on signed/fixed QRs
     await expect(page.locator('#flipscan-amount')).toHaveCount(0);
   });
@@ -218,10 +228,11 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
     const amtInput = page.locator('#flipscan-amount');
     await expect(amtInput).toBeVisible();
     await amtInput.fill('10.555');
-    await page.getByRole('button', { name: /Open in UPI App Chooser/i }).click();
-    await expect(page.getByText(/Invalid INR amount/i)).toBeVisible();
+    await page.getByRole('button', { name: /Open UPI Apps to Pay/i }).click();
+    await expect(page.getByText(/Enter a valid amount/i)).toBeVisible();
     await amtInput.fill('75.50');
-    await expect(page.getByText(/Invalid INR amount/i)).toHaveCount(0);
+    await expect(page.getByText(/Enter a valid amount/i)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Pay ₹75\.50 in UPI Apps/i })).toBeVisible();
   });
 
   test('handles blank non-QR image upload gracefully without crashing', async ({ page }) => {
@@ -275,6 +286,7 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
     await page.getByRole('button', { name: /Open settings/i }).click();
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
     await expect(page.getByText(/Zero History · 100% On-Device/i)).toBeVisible();
+    await page.getByRole('button', { name: /Max Vibrate/i }).click();
     await page.getByRole('button', { name: '5m' }).click();
     await page.getByRole('button', { name: /Close settings/i }).click();
 
@@ -282,6 +294,7 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
     await page.getByRole('button', { name: /Open settings/i }).click();
     const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('flipscan.prefs.v1') ?? '{}'));
     expect(prefs.cooldownSeconds).toBe(300);
+    expect(prefs.hapticStrength).toBe('max');
   });
 
   test('prevents hiding all visible UPI apps on iOS Safari', async ({ browser }) => {
@@ -303,38 +316,41 @@ test.describe('FlipScan E2E under GitHub Pages subpath (/scanner-to-upi/)', () =
     await ctx.close();
   });
 
-  test('fits strictly on a single screen (ZERO scroll) even at compact 360x640 with warnings and fixed amount', async ({
+  test('fits strictly on a single screen (ZERO scroll) even at compact 360x640 with amount chips and manual grid', async ({
     browser,
   }) => {
     const ctx = await browser.newContext({ viewport: { width: 360, height: 640 } });
     const page = await ctx.newPage();
     await page.goto('http://127.0.0.1:4173/scanner-to-upi/');
 
-    const warnQr = await makeQrPng(
-      'upi://pay?pa=sharma.chai@okicici&pn=Sharma%20Chai&mc=5812&am=40.00&cu=INR',
-    );
+    const p2pQr = await makeQrPng('upi://pay?pa=sharma.chai@okicici&pn=Sharma%20Chai&cu=INR');
     await page.locator('input[aria-label="Import QR image"]').setInputFiles({
-      name: 'warn.png',
+      name: 'p2p.png',
       mimeType: 'image/png',
-      buffer: warnQr,
+      buffer: p2pQr,
     });
     await expect(page.getByTestId('payee-vpa')).toHaveText('sharma.chai@okicici', {
       timeout: 15_000,
     });
 
-    const fits = await page.evaluate(() => ({
+    // Check default Android chooser view fits 360x640
+    const fitsDefault = await page.evaluate(() => ({
       docOk: document.documentElement.scrollHeight <= window.innerHeight + 1,
       docWOk: document.documentElement.scrollWidth <= window.innerWidth + 1,
       docH: document.documentElement.scrollHeight,
       winH: window.innerHeight,
     }));
-    expect(fits.docWOk).toBe(true);
-    expect(fits.docOk, `Expected <= ${fits.winH}px, got ${fits.docH}px`).toBe(true);
+    expect(fitsDefault.docWOk).toBe(true);
+    expect(fitsDefault.docOk, `Default: Expected <= ${fitsDefault.winH}px, got ${fitsDefault.docH}px`).toBe(true);
 
-    // Clicking the compact warning bar opens the notes modal cleanly
-    await page.getByRole('button', { name: /Merchant code present/i }).click();
-    await expect(page.getByRole('heading', { name: /QR Notes/i })).toBeVisible();
-    await page.getByRole('button', { name: /Close warnings/i }).click();
+    // Check expanded manual grid view ALSO fits 360x640 with zero scroll
+    await page.getByRole('button', { name: /Pick manually/i }).click();
+    const fitsExpanded = await page.evaluate(() => ({
+      docOk: document.documentElement.scrollHeight <= window.innerHeight + 1,
+      docH: document.documentElement.scrollHeight,
+      winH: window.innerHeight,
+    }));
+    expect(fitsExpanded.docOk, `Expanded: Expected <= ${fitsExpanded.winH}px, got ${fitsExpanded.docH}px`).toBe(true);
     await ctx.close();
   });
 

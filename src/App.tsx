@@ -30,6 +30,11 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [camRestartSeq, setCamRestartSeq] = useState(0);
   const [flashKey, setFlashKey] = useState(0);
+  const [nudgeArmed, setNudgeArmed] = useState(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation;
+    return Boolean(ua?.hasBeenActive);
+  });
 
   const caps = useMemo(() => detectCapabilities(), []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -109,6 +114,7 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
         fb.triggerLockNudge(tone, {
           audio: prefsRef.current.audioCue,
           haptic: prefsRef.current.hapticCue,
+          strength: prefsRef.current.hapticStrength,
           tts: prefsRef.current.ttsReadout,
           speech: speechMsg,
         });
@@ -148,10 +154,17 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
     decoderRef.current = decoder;
     controllerRef.current = controller;
 
-    // Unlock AudioContext on touchend/click (most reliable on iOS Safari)
-    const unlock = () => fb.unlockAudio();
-    window.addEventListener('touchend', unlock, { once: true, passive: true });
-    window.addEventListener('click', unlock, { once: true, passive: true });
+    // Unlock AudioContext + Chrome sticky user-activation for navigator.vibrate() on first touch/click (once only)
+    let armedOnce = false;
+    const unlock = () => {
+      if (armedOnce) return;
+      armedOnce = true;
+      fb.unlockAudio();
+      if (prefsRef.current.hapticCue) fb.fireArmTick();
+      setNudgeArmed(true);
+    };
+    window.addEventListener('touchend', unlock, { passive: true });
+    window.addEventListener('click', unlock, { passive: true });
 
     if (caps.isInAppWebView) {
       dispatch({ type: 'INIT_WEBVIEW' });
@@ -400,12 +413,18 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
           isLive={state.status === 'SCANNING'}
           isRequesting={state.status === 'REQUESTING_CAM' || state.status === 'BOOTING'}
           playBlocked={state.playBlocked}
+          nudgeArmed={nudgeArmed}
           transientNotice={state.transientNotice}
           prefs={prefs}
           torchAvailable={state.torchAvailable}
           torchOn={state.torchOn}
           fillLightOn={state.fillLightOn}
           hasMultipleLenses={devices.filter((d) => !prefs.blockedDeviceIds.includes(d.deviceId)).length > 1}
+          onArmNudge={() => {
+            feedbackRef.current?.unlockAudio();
+            if (prefsRef.current.hapticCue) feedbackRef.current?.fireArmTick();
+            setNudgeArmed(true);
+          }}
           onResumePlay={() => {
             void controllerRef.current?.resumePlayback().then((ok) => {
               if (ok) dispatch({ type: 'CAM_PLAY_RESUMED' });
@@ -485,12 +504,16 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
           onChange={handlePrefsChange}
           onTestNudge={() => {
             feedbackRef.current?.unlockAudio();
-            feedbackRef.current?.triggerLockNudge('safe', {
-              audio: prefsRef.current.audioCue,
-              haptic: prefsRef.current.hapticCue,
-              tts: prefsRef.current.ttsReadout,
-              speech: 'FlipScan nudge ready',
-            });
+            setNudgeArmed(true);
+            return (
+              feedbackRef.current?.triggerLockNudge('safe', {
+                audio: prefsRef.current.audioCue,
+                haptic: prefsRef.current.hapticCue,
+                strength: prefsRef.current.hapticStrength,
+                tts: prefsRef.current.ttsReadout,
+                speech: 'FlipScan strong nudge ready',
+              }) ?? { vibrated: false }
+            );
           }}
           onReset={handleResetSettings}
           onClose={handleCloseSettings}

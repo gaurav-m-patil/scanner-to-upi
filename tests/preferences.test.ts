@@ -42,6 +42,7 @@ describe('preferences', () => {
     expect(prefs.mirrorPreview).toBe(true);
     expect(prefs.audioCue).toBe(true);
     expect(prefs.hapticCue).toBe(true);
+    expect(prefs.hapticStrength).toBe('strong');
     expect(prefs.ttsReadout).toBe(false);
     expect(prefs.cooldownSeconds).toBe(120);
     expect(prefs.blockedDeviceIds).toEqual([]);

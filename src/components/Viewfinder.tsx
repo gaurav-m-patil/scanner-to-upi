@@ -7,11 +7,13 @@ interface ViewfinderProps {
   isLive: boolean;
   isRequesting: boolean;
   playBlocked: boolean;
+  nudgeArmed: boolean;
   transientNotice: string | null;
   prefs: FlipScanPrefs;
   torchAvailable: boolean;
   torchOn: boolean;
   fillLightOn: boolean;
+  onArmNudge: () => void;
   onResumePlay: () => void;
   onToggleMirror: () => void;
   onToggleAudio: () => void;
@@ -27,11 +29,13 @@ export function Viewfinder({
   isLive,
   isRequesting,
   playBlocked,
+  nudgeArmed,
   transientNotice,
   prefs,
   torchAvailable,
   torchOn,
   fillLightOn,
+  onArmNudge,
   onResumePlay,
   onToggleMirror,
   onToggleAudio,
@@ -132,10 +136,20 @@ export function Viewfinder({
               ? 'QR anywhere on screen · 25–40 cm away'
               : 'QR anywhere on screen'}
           </span>
-          {prefs.preferredFacing === 'user' && (prefs.audioCue || prefs.hapticCue) && (
-            <span className="rounded-full bg-zinc-950/75 px-3 py-0.5 text-[11px] font-medium text-emerald-200 ring-1 ring-emerald-400/20 backdrop-blur-sm">
-              Nudge on lock: {[prefs.audioCue ? 'Chime' : null, prefs.hapticCue ? 'Vibrate' : null, 'Flash'].filter(Boolean).join(' + ')}
-            </span>
+          {!nudgeArmed && (prefs.audioCue || prefs.hapticCue) ? (
+            <button
+              type="button"
+              onClick={onArmNudge}
+              className="rounded-full bg-amber-500/95 px-3.5 py-1.5 text-[11px] font-bold text-zinc-950 shadow-lg transition active:scale-95"
+            >
+              Tap once to arm strong vibration &amp; sound
+            </button>
+          ) : (
+            prefs.preferredFacing === 'user' && (prefs.audioCue || prefs.hapticCue) && (
+              <span className="rounded-full bg-zinc-950/75 px-3 py-0.5 text-[11px] font-medium text-emerald-200 ring-1 ring-emerald-400/20 backdrop-blur-sm">
+                Armed: {[prefs.audioCue ? 'Chime' : null, prefs.hapticCue ? `Vibrate (${prefs.hapticStrength})` : null, 'Flash'].filter(Boolean).join(' + ')}
+              </span>
+            )
           )}
           {transientNotice && (
             <span

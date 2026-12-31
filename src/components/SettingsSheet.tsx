@@ -1,5 +1,5 @@
 import { Ban, Check, RotateCcw, ShieldCheck, Volume2, X } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { UPI_APPS } from '../lib/upiApps';
 import type { DeviceCapabilities, FlipScanPrefs, UpiAppId } from '../types/flipscan';
 
@@ -8,7 +8,7 @@ interface SettingsSheetProps {
   caps: DeviceCapabilities;
   devices: MediaDeviceInfo[];
   onChange: (next: FlipScanPrefs) => void;
-  onTestNudge: () => void;
+  onTestNudge: () => { vibrated: boolean };
   onReset: () => void;
   onClose: () => void;
 }
@@ -29,6 +29,8 @@ export function SettingsSheet({
   onReset,
   onClose,
 }: SettingsSheetProps) {
+  const [nudgeStatus, setNudgeStatus] = useState<string | null>(null);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -176,12 +178,42 @@ export function SettingsSheet({
               </h3>
               <button
                 type="button"
-                onClick={onTestNudge}
+                onClick={() => {
+                  const res = onTestNudge();
+                  if (!prefs.hapticCue) {
+                    setNudgeStatus('Sound previewed (vibration toggle is off).');
+                  } else if (res.vibrated) {
+                    setNudgeStatus(`Fired ${prefs.hapticStrength} triple-pulse vibration!`);
+                  } else {
+                    setNudgeStatus('Sound played — browser/device blocked vibration (check Silent/Vibrate mode).');
+                  }
+                }}
                 className="flex h-11 items-center gap-1.5 rounded-xl bg-emerald-500/20 px-3 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/40 transition active:scale-95"
               >
                 <Volume2 className="h-3.5 w-3.5" />
                 Test Nudge
               </button>
+            </div>
+            {nudgeStatus && (
+              <p role="status" className="rounded-xl bg-zinc-900 px-3 py-2 text-[11px] font-medium text-emerald-200 ring-1 ring-zinc-800">
+                {nudgeStatus}
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              {(['strong', 'max'] as const).map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => onChange({ ...prefs, hapticStrength: level })}
+                  className={`flex h-11 items-center justify-center rounded-2xl border text-xs font-bold ${
+                    prefs.hapticStrength === level
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-300'
+                  }`}
+                >
+                  {level === 'strong' ? 'Strong Vibrate (1s)' : 'Max Vibrate (1.5s)'}
+                </button>
+              ))}
             </div>
             <div className="flex flex-col divide-y divide-zinc-800 rounded-2xl border border-zinc-800 bg-zinc-900">
               {(

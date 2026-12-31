@@ -1,4 +1,16 @@
-import { AlertTriangle, Check, ChevronRight, Copy, Download, ExternalLink, RefreshCw, Share2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Copy,
+  Download,
+  ExternalLink,
+  RefreshCw,
+  Share2,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildAppHandoffUrl,
@@ -37,6 +49,8 @@ interface PayeeSheetProps {
   onScanNext: () => void;
 }
 
+const QUICK_AMOUNTS = ['10', '20', '50', '100', '200', '500'] as const;
+
 export function PayeeSheet({
   parsed,
   snapshot,
@@ -61,16 +75,22 @@ export function PayeeSheet({
   const [warningsOpen, setWarningsOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
-  // When returning from a blocked/failed app intent, the single app grid switches to Copy & Open mode
-  // instead of rendering duplicate "Copy & GPay" buttons!
+  const visibleApps = getVisibleAppsForPlatform(caps.platform, prefs.enabledAppIds);
+  const chooserApp = visibleApps.find((a) => a.id === 'chooser');
+  const specificApps = visibleApps.filter((a) => a.id !== 'chooser');
+
+  // Android defaults cleanly to the native OS chooser (which automatically lists ONLY installed UPI apps!).
+  // Manual hardcoded app grid stays collapsed until requested or after returnRecovery.
+  const [manualGridOpen, setManualGridOpen] = useState(!chooserApp);
   const [copyAndOpenMode, setCopyAndOpenMode] = useState(false);
 
   useEffect(() => {
-    if (returnRecovery) setCopyAndOpenMode(true);
+    if (returnRecovery) {
+      setManualGridOpen(true);
+      setCopyAndOpenMode(true);
+    }
   }, [returnRecovery]);
 
-  // Pre-render clean quiet-zone PNG (with mirror/invert fix) on mount so iOS Safari
-  // keeps transient user activation when Share QR is tapped synchronously.
   useEffect(() => {
     let active = true;
     setPreparedQrPng(null);
@@ -106,10 +126,6 @@ export function PayeeSheet({
     return Math.max(1, Math.round((Date.now() - cooldownHitAt) / 1000));
   }, [cooldownHitAt]);
 
-  const visibleApps = getVisibleAppsForPlatform(caps.platform, prefs.enabledAppIds);
-  const chooserApp = visibleApps.find((a) => a.id === 'chooser');
-  const specificApps = visibleApps.filter((a) => a.id !== 'chooser');
-
   function flashCopied() {
     setCopied(true);
     setCopyFailed(false);
@@ -120,15 +136,24 @@ export function PayeeSheet({
     }, 2200);
   }
 
+  const trimmedCustom = customAmount.trim();
+  const isCustomValid =
+    parsed.canEditAmount &&
+    trimmedCustom.length > 0 &&
+    /^\d+(?:\.\d{1,2})?$/.test(trimmedCustom) &&
+    Number(trimmedCustom) > 0 &&
+    Number(trimmedCustom) <= 100000;
+  const activeAmountDisplay = parsed.amount ?? (isCustomValid ? trimmedCustom : null);
+
   function resolveEffectiveUri(): string | null {
     setHandoffError(null);
-    if (!parsed.canEditAmount || !customAmount.trim()) {
+    if (!parsed.canEditAmount || !trimmedCustom) {
       setAmountError(null);
       return parsed.rawUri;
     }
-    const edited = buildEditedAmountUri(parsed, customAmount);
+    const edited = buildEditedAmountUri(parsed, trimmedCustom);
     if (!edited) {
-      setAmountError('Invalid INR amount (max ₹1,00,000)');
+      setAmountError('Enter a valid amount (e.g. 50 or 125.50, max ₹1,00,000)');
       return null;
     }
     setAmountError(null);
@@ -156,7 +181,7 @@ export function PayeeSheet({
       flashCopied();
       if (prefs.hapticCue && caps.hasVibrate) {
         try {
-          navigator.vibrate(40);
+          navigator.vibrate(45);
         } catch {
           // Ignore
         }
@@ -249,13 +274,17 @@ export function PayeeSheet({
       ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
       : 'border-zinc-600 bg-zinc-800 text-zinc-200';
 
-  const numericCustomAmount = Number(customAmount.trim());
+  const numericCustomAmount = Number(trimmedCustom);
   const showCustomHighWarning =
     parsed.canEditAmount &&
-    customAmount.trim().length > 0 &&
+    trimmedCustom.length > 0 &&
     Number.isFinite(numericCustomAmount) &&
     numericCustomAmount >= 5000 &&
     numericCustomAmount <= 100000;
+
+  const ctaLabel = activeAmountDisplay
+    ? `Pay ${parsed.currency === 'INR' ? '₹' : `${parsed.currency} `}${activeAmountDisplay} in UPI Apps`
+    : 'Open UPI Apps to Pay';
 
   return (
     <div
@@ -299,12 +328,12 @@ export function PayeeSheet({
 
       {/* Single-Screen Zero-Scroll Body */}
       <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-between gap-2 overflow-hidden px-4 py-2.5">
-        {/* Top cluster: Slim alert strip + Payee Card */}
+        {/* Top cluster: Alert strip + Payee details + Prominent Amount */}
         <div className="flex flex-col gap-2">
           {cooldownSecondsAgo !== null ? (
             <div
               role="alert"
-              className="flex h-10 shrink-0 items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 text-xs text-amber-100"
+              className="flex h-9 shrink-0 items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 text-xs text-amber-100"
             >
               <span className="flex min-w-0 items-center gap-1.5 truncate font-semibold">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
@@ -313,7 +342,7 @@ export function PayeeSheet({
               <button
                 type="button"
                 onClick={onDismissCooldown}
-                className="min-h-[36px] shrink-0 rounded-lg px-2 text-xs font-bold text-amber-200 hover:bg-amber-500/20"
+                className="min-h-[32px] shrink-0 rounded-lg px-2 text-xs font-bold text-amber-200 hover:bg-amber-500/20"
               >
                 OK
               </button>
@@ -321,7 +350,7 @@ export function PayeeSheet({
           ) : returnRecovery ? (
             <div
               role="status"
-              className="flex h-10 shrink-0 items-center justify-between gap-2 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-[11px] font-semibold text-sky-100"
+              className="flex h-9 shrink-0 items-center justify-between gap-2 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3 text-[11px] font-semibold text-sky-100"
             >
               <span className="truncate">Blocked? Apps below now Copy &amp; Open</span>
               {parsed.warnings.length > 0 && (
@@ -338,13 +367,11 @@ export function PayeeSheet({
             <button
               type="button"
               onClick={() => setWarningsOpen(true)}
-              className="flex h-10 shrink-0 items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 text-left text-xs text-amber-100 transition active:scale-[0.99]"
+              className="flex h-9 shrink-0 items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 text-left text-xs text-amber-100 transition active:scale-[0.99]"
             >
               <span className="flex min-w-0 items-center gap-1.5 truncate">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
-                <span className="truncate font-medium">
-                  {parsed.warnings[0]?.message}
-                </span>
+                <span className="truncate font-medium">{parsed.warnings[0]?.message}</span>
               </span>
               <span className="flex shrink-0 items-center gap-0.5 text-[11px] font-bold text-amber-200">
                 {parsed.warnings.length > 1 ? `+${parsed.warnings.length - 1}` : 'Info'}
@@ -353,7 +380,7 @@ export function PayeeSheet({
             </button>
           ) : null}
 
-          {/* Compact Payee Card */}
+          {/* Payee Card */}
           <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
@@ -376,60 +403,16 @@ export function PayeeSheet({
               )}
             </div>
 
-            <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
-              <div className="min-w-0 flex-1">
-                <p className="text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
-                  UPI ID
-                </p>
-                <p
-                  data-testid="payee-vpa"
-                  className="select-all truncate font-mono text-[15px] font-bold text-white"
-                >
-                  {parsed.vpa}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-2">
-              {parsed.amount !== null ? (
-                <div className="flex items-center justify-between rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2">
-                  <span className="text-[11px] font-semibold text-amber-200">Fixed amount</span>
-                  <span className="tabular-nums text-xl font-extrabold text-amber-100">
-                    {parsed.currency === 'INR' ? '₹' : `${parsed.currency} `}
-                    {parsed.amount}
-                  </span>
-                </div>
-              ) : parsed.canEditAmount ? (
-                <div className="rounded-xl bg-zinc-950 px-3 py-1.5 ring-1 ring-zinc-800">
-                  <div className="flex items-center gap-2">
-                    <label htmlFor="flipscan-amount" className="text-xs font-semibold text-zinc-400">
-                      ₹
-                    </label>
-                    <input
-                      id="flipscan-amount"
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="Optional amount (or set in app)"
-                      value={customAmount}
-                      onChange={(e) => {
-                        setCustomAmount(e.target.value);
-                        if (amountError) setAmountError(null);
-                      }}
-                      className="tabular-nums h-9 w-full bg-transparent text-sm font-bold text-white placeholder:font-normal placeholder:text-zinc-500 focus:outline-none"
-                    />
-                  </div>
-                  {amountError && (
-                    <p role="alert" className="mt-0.5 text-[11px] text-rose-300">
-                      {amountError}
-                    </p>
-                  )}
-                  {showCustomHighWarning && !amountError && (
-                    <p className="mt-0.5 text-[11px] text-amber-300">
-                      High amount (₹{numericCustomAmount.toLocaleString('en-IN')}) — double-check.
-                    </p>
-                  )}
-                </div>
-              ) : null}
+            <div className="mt-2 rounded-xl bg-zinc-950 px-3 py-2 ring-1 ring-zinc-800">
+              <p className="text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
+                UPI ID
+              </p>
+              <p
+                data-testid="payee-vpa"
+                className="select-all truncate font-mono text-[15px] font-bold text-white"
+              >
+                {parsed.vpa}
+              </p>
             </div>
 
             {parsed.note && (
@@ -439,6 +422,97 @@ export function PayeeSheet({
               </p>
             )}
           </section>
+
+          {/* Prominent Amount Card */}
+          {parsed.amount !== null ? (
+            <div className="flex items-center justify-between rounded-2xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5">
+              <span className="text-xs font-bold uppercase tracking-wide text-amber-200">
+                Fixed amount
+              </span>
+              <span className="tabular-nums text-2xl font-extrabold text-amber-100">
+                {parsed.currency === 'INR' ? '₹' : `${parsed.currency} `}
+                {parsed.amount}
+              </span>
+            </div>
+          ) : parsed.canEditAmount ? (
+            <section className="rounded-2xl border border-emerald-400/35 bg-zinc-900 p-2.5 focus-within:border-emerald-400">
+              <div className="flex items-center justify-between px-0.5">
+                <label
+                  htmlFor="flipscan-amount"
+                  className="text-[10px] font-bold uppercase tracking-wider text-emerald-300"
+                >
+                  Enter Amount (₹) · optional
+                </label>
+                {customAmount && (
+                  <button
+                    type="button"
+                    aria-label="Clear amount"
+                    onClick={() => {
+                      setCustomAmount('');
+                      setAmountError(null);
+                    }}
+                    className="flex h-6 items-center gap-0.5 rounded-md px-1.5 text-[10px] font-semibold text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    <X className="h-3 w-3" />
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-1 flex items-center gap-2 rounded-xl bg-zinc-950 px-3 py-1 ring-1 ring-zinc-800">
+                <span className="text-2xl font-extrabold text-emerald-400">₹</span>
+                <input
+                  id="flipscan-amount"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0"
+                  value={customAmount}
+                  onChange={(e) => {
+                    setCustomAmount(e.target.value);
+                    if (amountError) setAmountError(null);
+                  }}
+                  className="tabular-nums h-10 w-full bg-transparent text-2xl font-extrabold text-white placeholder:text-zinc-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="mt-1.5 grid grid-cols-6 gap-1">
+                {QUICK_AMOUNTS.map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => {
+                      setCustomAmount(amt);
+                      setAmountError(null);
+                    }}
+                    className={`tabular-nums flex h-8 items-center justify-center rounded-lg text-[11px] font-bold transition active:scale-95 ${
+                      trimmedCustom === amt
+                        ? 'bg-emerald-500 text-zinc-950'
+                        : 'bg-zinc-950 text-zinc-200 ring-1 ring-zinc-800 hover:bg-zinc-800'
+                    }`}
+                  >
+                    ₹{amt}
+                  </button>
+                ))}
+              </div>
+
+              {amountError && (
+                <p role="alert" className="mt-1 px-0.5 text-[11px] font-medium text-rose-300">
+                  {amountError}
+                </p>
+              )}
+              {showCustomHighWarning && !amountError && (
+                <p className="mt-1 px-0.5 text-[11px] font-medium text-amber-300">
+                  High amount (₹{numericCustomAmount.toLocaleString('en-IN')}) — double-check.
+                </p>
+              )}
+            </section>
+          ) : (
+            <p className="rounded-xl bg-zinc-900 px-3 py-2 text-center text-[11px] text-zinc-300 ring-1 ring-zinc-800">
+              {parsed.isSigned
+                ? 'Signed QR — enter amount inside your UPI app.'
+                : 'Enter amount inside your UPI app.'}
+            </p>
+          )}
 
           {(handoffError || shareStatus) && (
             <div
@@ -454,45 +528,73 @@ export function PayeeSheet({
           )}
         </div>
 
-        {/* Bottom Action Cluster — ZERO duplicate buttons, ZERO scroll */}
+        {/* Bottom Action Cluster */}
         <div className="flex shrink-0 flex-col gap-2">
-          {/* Primary Hero CTA (Android OS native chooser only — iOS has no chooser) */}
+          {/* Android PRIMARY flow: Native OS chooser shows ONLY UPI apps actually installed on this phone! */}
           {chooserApp && (
+            <div className="flex flex-col gap-1">
+              <button
+                type="button"
+                onClick={() => handleLaunchApp('chooser')}
+                className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 text-base font-extrabold text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.28)] transition active:scale-[0.98] hover:bg-emerald-400"
+              >
+                <ExternalLink className="h-5 w-5" />
+                {ctaLabel}
+              </button>
+              <p className="text-center text-[10px] text-zinc-400">
+                Shows only the UPI apps installed on your phone
+              </p>
+            </div>
+          )}
+
+          {/* Collapsible manual grid on Android (collapsed by default so zero uninstalled clutter!) */}
+          {specificApps.length > 0 && chooserApp && !manualGridOpen && (
             <button
               type="button"
-              onClick={() => handleLaunchApp('chooser')}
-              className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 text-base font-bold text-zinc-950 transition active:scale-[0.98] hover:bg-emerald-400"
+              onClick={() => setManualGridOpen(true)}
+              className="flex h-8 w-full items-center justify-center gap-1 rounded-xl text-[11px] font-semibold text-zinc-400 transition hover:bg-zinc-900 hover:text-zinc-200"
             >
-              <ExternalLink className="h-5 w-5" />
-              Open in UPI App Chooser
+              Chooser didn&apos;t show your app? Pick manually
+              <ChevronDown className="h-3.5 w-3.5" />
             </button>
           )}
 
-          {/* Single App Grid — never duplicated! Switches cleanly between Direct Launch vs Copy & Open */}
-          {specificApps.length > 0 && (
+          {specificApps.length > 0 && manualGridOpen && (
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between px-0.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                   {chooserApp
                     ? copyAndOpenMode
-                      ? 'Copy ID & open app directly'
-                      : 'Or pick app directly'
+                      ? 'Copy ID & open app'
+                      : 'Manual app launch'
                     : copyAndOpenMode
                       ? 'Copy ID & open app'
-                      : 'Open in UPI app'}
+                      : 'Select your UPI app'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setCopyAndOpenMode((v) => !v)}
-                  aria-pressed={copyAndOpenMode}
-                  className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
-                    copyAndOpenMode
-                      ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/40'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {copyAndOpenMode ? 'Copy+Open ON' : 'Copy+Open?'}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCopyAndOpenMode((v) => !v)}
+                    aria-pressed={copyAndOpenMode}
+                    className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+                      copyAndOpenMode
+                        ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/40'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {copyAndOpenMode ? 'Copy+Open ON' : 'Copy+Open?'}
+                  </button>
+                  {chooserApp && (
+                    <button
+                      type="button"
+                      aria-label="Hide manual app list"
+                      onClick={() => setManualGridOpen(false)}
+                      className="rounded-lg p-0.5 text-zinc-400 hover:text-zinc-200"
+                    >
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="grid grid-cols-3 gap-1.5">
                 {specificApps.map((app) => (
@@ -500,13 +602,18 @@ export function PayeeSheet({
                     key={app.id}
                     type="button"
                     onClick={() => handleSpecificAppTap(app.id)}
-                    className={`flex h-12 items-center justify-center gap-1 rounded-xl px-2 text-xs font-bold transition active:scale-95 ${app.accentClass}`}
+                    className={`flex h-11 items-center justify-center gap-1 rounded-xl px-2 text-xs font-bold transition active:scale-95 ${app.accentClass}`}
                   >
                     {copyAndOpenMode && <Copy className="h-3 w-3 opacity-80" />}
                     {app.shortLabel}
                   </button>
                 ))}
               </div>
+              {caps.platform === 'ios' && (
+                <p className="text-center text-[10px] text-zinc-400">
+                  iPhone hides installed apps from browsers — toggle yours in Settings.
+                </p>
+              )}
             </div>
           )}
 
@@ -554,15 +661,15 @@ export function PayeeSheet({
 
           <p className="safe-bottom text-center text-[10px] leading-none text-zinc-500">
             {caps.platform === 'desktop'
-              ? 'App links require a phone · Copy ID works everywhere'
+              ? 'App chooser opens on a phone · Copy ID works everywhere'
               : snapshot
                 ? 'On-device · Zero history · Gallery QR limit ₹2,000'
-                : 'On-device · Zero history · Always verify name in app'}
+                : 'On-device · Zero history · Verify name in UPI app'}
           </p>
         </div>
       </main>
 
-      {/* Expandable Warnings Modal (preserves zero-scroll on main PayeeSheet!) */}
+      {/* Expandable Warnings Modal */}
       {warningsOpen && (
         <div
           role="dialog"

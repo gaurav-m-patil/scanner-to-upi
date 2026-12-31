@@ -107,6 +107,8 @@ export type CameraErrorCode =
   | 'unsupported'
   | 'unknown';
 
+export type HapticStrength = 'strong' | 'max';
+
 export interface FlipScanPrefs {
   schemaVersion: 1;
   preferredFacing: 'user' | 'environment';
@@ -115,6 +117,7 @@ export interface FlipScanPrefs {
   mirrorPreview: boolean;
   audioCue: boolean;
   hapticCue: boolean;
+  hapticStrength: HapticStrength;
   ttsReadout: boolean;
   enabledAppIds: UpiAppId[];
   cooldownSeconds: number;

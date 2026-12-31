@@ -15,6 +15,7 @@ export const DEFAULT_PREFS: FlipScanPrefs = {
   mirrorPreview: true,
   audioCue: true,
   hapticCue: true,
+  hapticStrength: 'strong',
   ttsReadout: false,
   enabledAppIds: getDefaultEnabledAppIds(),
   cooldownSeconds: 120,
@@ -70,6 +71,11 @@ function sanitizePrefs(raw: unknown): FlipScanPrefs {
       ? obj.cooldownSeconds
       : DEFAULT_PREFS.cooldownSeconds;
 
+  const hapticStrength =
+    obj.hapticStrength === 'strong' || obj.hapticStrength === 'max'
+      ? obj.hapticStrength
+      : DEFAULT_PREFS.hapticStrength;
+
   return {
     schemaVersion: 1,
     preferredFacing,
@@ -78,6 +84,7 @@ function sanitizePrefs(raw: unknown): FlipScanPrefs {
     mirrorPreview: typeof obj.mirrorPreview === 'boolean' ? obj.mirrorPreview : DEFAULT_PREFS.mirrorPreview,
     audioCue: typeof obj.audioCue === 'boolean' ? obj.audioCue : DEFAULT_PREFS.audioCue,
     hapticCue: typeof obj.hapticCue === 'boolean' ? obj.hapticCue : DEFAULT_PREFS.hapticCue,
+    hapticStrength,
     ttsReadout: typeof obj.ttsReadout === 'boolean' ? obj.ttsReadout : DEFAULT_PREFS.ttsReadout,
     enabledAppIds,
     cooldownSeconds,
