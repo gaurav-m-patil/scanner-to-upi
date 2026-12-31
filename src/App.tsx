@@ -469,31 +469,35 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
       {state.status === 'LOCKED_READY' &&
         state.parsed &&
         (state.parsed.status === 'safe' || state.parsed.status === 'warn') && (
-          <PayeeSheet
-            parsed={state.parsed}
-            snapshot={state.snapshot}
-            bbox={state.bbox}
-            matchedPass={state.matchedPass}
-            caps={caps}
-            prefs={prefs}
-            cooldownHitAt={state.cooldownHitAt}
-            returnRecovery={state.returnRecovery}
-            onAppLaunched={handleAppLaunched}
-            onDismissCooldown={() => dispatch({ type: 'DISMISS_COOLDOWN' })}
-            onScanNext={() => dispatch({ type: 'DISMISS_TO_SCAN' })}
-          />
+          <div className="h-dvh w-full" onPointerDown={() => feedbackRef.current?.cancelNudge()}>
+            <PayeeSheet
+              parsed={state.parsed}
+              snapshot={state.snapshot}
+              bbox={state.bbox}
+              matchedPass={state.matchedPass}
+              caps={caps}
+              prefs={prefs}
+              cooldownHitAt={state.cooldownHitAt}
+              returnRecovery={state.returnRecovery}
+              onAppLaunched={handleAppLaunched}
+              onDismissCooldown={() => dispatch({ type: 'DISMISS_COOLDOWN' })}
+              onScanNext={() => dispatch({ type: 'DISMISS_TO_SCAN' })}
+            />
+          </div>
         )}
 
       {(state.status === 'REJECTED_BLOCKED' || state.status === 'WARNING_GATE') &&
         state.parsed &&
         (state.parsed.status === 'blocked' || state.parsed.status === 'warn_mandate') && (
-          <ThreatGate
-            parsed={state.parsed}
-            caps={caps}
-            mandateAcknowledged={state.mandateAcknowledged}
-            onAckMandate={() => dispatch({ type: 'ACK_MANDATE' })}
-            onScanNext={() => dispatch({ type: 'DISMISS_TO_SCAN' })}
-          />
+          <div className="h-dvh w-full" onPointerDown={() => feedbackRef.current?.cancelNudge()}>
+            <ThreatGate
+              parsed={state.parsed}
+              caps={caps}
+              mandateAcknowledged={state.mandateAcknowledged}
+              onAckMandate={() => dispatch({ type: 'ACK_MANDATE' })}
+              onScanNext={() => dispatch({ type: 'DISMISS_TO_SCAN' })}
+            />
+          </div>
         )}
 
       {settingsOpen && (
@@ -511,8 +515,8 @@ export function App({ swUpdateReady = false, onApplySwUpdate, onDismissSwUpdate 
                 haptic: prefsRef.current.hapticCue,
                 strength: prefsRef.current.hapticStrength,
                 tts: prefsRef.current.ttsReadout,
-                speech: 'FlipScan strong nudge ready',
-              }) ?? { vibrated: false }
+                speech: 'FlipScan loud nudge ready',
+              }) ?? { vibrated: false, sounded: false }
             );
           }}
           onReset={handleResetSettings}

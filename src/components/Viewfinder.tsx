@@ -140,14 +140,14 @@ export function Viewfinder({
             <button
               type="button"
               onClick={onArmNudge}
-              className="rounded-full bg-amber-500/95 px-3.5 py-1.5 text-[11px] font-bold text-zinc-950 shadow-lg transition active:scale-95"
+              className="rounded-full bg-amber-400 px-3.5 py-1.5 text-[11px] font-extrabold text-zinc-950 shadow-lg transition active:scale-95"
             >
-              Tap once to arm strong vibration &amp; sound
+              Tap once to arm LOUD beep &amp; vibration
             </button>
           ) : (
             prefs.preferredFacing === 'user' && (prefs.audioCue || prefs.hapticCue) && (
               <span className="rounded-full bg-zinc-950/75 px-3 py-0.5 text-[11px] font-medium text-emerald-200 ring-1 ring-emerald-400/20 backdrop-blur-sm">
-                Armed: {[prefs.audioCue ? 'Chime' : null, prefs.hapticCue ? `Vibrate (${prefs.hapticStrength})` : null, 'Flash'].filter(Boolean).join(' + ')}
+                Armed: {[prefs.audioCue ? 'Loud beep' : null, prefs.hapticCue ? `Vibrate (${prefs.hapticStrength === 'max' ? '2.2s' : '1s'})` : null, 'Flash'].filter(Boolean).join(' + ')}
               </span>
             )
           )}

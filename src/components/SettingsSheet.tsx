@@ -181,11 +181,15 @@ export function SettingsSheet({
                 onClick={() => {
                   const res = onTestNudge();
                   if (!prefs.hapticCue) {
-                    setNudgeStatus('Sound previewed (vibration toggle is off).');
+                    setNudgeStatus('Loud scanner beep previewed (vibration toggle is off).');
                   } else if (res.vibrated) {
-                    setNudgeStatus(`Fired ${prefs.hapticStrength} triple-pulse vibration!`);
+                    setNudgeStatus(
+                      `Fired loud beep + ${prefs.hapticStrength === 'max' ? '2.2s MAX' : '1s strong'} vibration!`,
+                    );
                   } else {
-                    setNudgeStatus('Sound played — browser/device blocked vibration (check Silent/Vibrate mode).');
+                    setNudgeStatus(
+                      'Loud beep played — browser/OS blocked vibration (iPhone Safari, Battery Saver, or System Haptics off).',
+                    );
                   }
                 }}
                 className="flex h-11 items-center gap-1.5 rounded-xl bg-emerald-500/20 px-3 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/40 transition active:scale-95"
@@ -211,10 +215,13 @@ export function SettingsSheet({
                       : 'border-zinc-800 bg-zinc-900 text-zinc-300'
                   }`}
                 >
-                  {level === 'strong' ? 'Strong Vibrate (1s)' : 'Max Vibrate (1.5s)'}
+                  {level === 'strong' ? 'Strong Vibrate (1s)' : 'Max Vibrate (2.2s)'}
                 </button>
               ))}
             </div>
+            <p className="text-[11px] leading-snug text-zinc-400">
+              Uses Media Playback audio to bypass iPhone&apos;s mute switch (keep Media Volume up). On Android, turn off Battery Saver if vibration feels weak.
+            </p>
             <div className="flex flex-col divide-y divide-zinc-800 rounded-2xl border border-zinc-800 bg-zinc-900">
               {(
                 [

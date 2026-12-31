@@ -15,7 +15,7 @@ export const DEFAULT_PREFS: FlipScanPrefs = {
   mirrorPreview: true,
   audioCue: true,
   hapticCue: true,
-  hapticStrength: 'strong',
+  hapticStrength: 'max',
   ttsReadout: false,
   enabledAppIds: getDefaultEnabledAppIds(),
   cooldownSeconds: 120,
